@@ -30,8 +30,8 @@ Plus the crates that don't exist upstream (entirely ours):
 
 **NOT in this list** (verified upstream-unchanged, so future upstream improvements should flow through):
 
-- `AGENTS.md`, `GEMINI.md`, `CLAUDE.md` (upstream Zed's agent-rule files)
-- `.git-blame-ignore-revs`, `.mailmap`, `.prettierrc`, `.rules`, `clippy.toml`, `rustfmt.toml`, `typos.toml` (upstream's style configs)
+- `AGENTS.md` (upstream Zed's agent-rule file; `CLAUDE.md` and `GEMINI.md` link to it)
+- `.git-blame-ignore-revs`, `.mailmap`, `.prettierrc`, `clippy.toml`, `rustfmt.toml`, `typos.toml` (upstream's style configs)
 - `LICENSE-AGPL`, `LICENSE-APACHE`, `LICENSE-GPL` (inherited licenses)
 - `crates/gpui_platform/`, `crates/onboarding/` (upstream crates we modified in-place; normal 3-way merge applies)
 
@@ -126,9 +126,9 @@ Two files upstream keeps touching are resolved the same way every time:
   carries `stable`, so after every merge `cat crates/zed/RELEASE_CHANNEL`
   must print `dev`; `stable` would turn on Zed's own update polling and
   crash reporter in desktop builds of this tree.
-- `.rules`: upstream's HARD RULE line that prepends a review banner to
+- `AGENTS.md`: upstream's HARD RULE line that prepends a review banner to
   `README.md` on every source change is deleted here (our README is the
-  product page). Re-delete it when upstream's `.rules` changes.
+  product page). Re-delete it when upstream's `AGENTS.md` changes.
 
 Then land and verify on hardware:
 

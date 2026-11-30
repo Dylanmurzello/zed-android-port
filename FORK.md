@@ -41,7 +41,7 @@ git for-each-ref --format='%(refname:short) %(objectname)' 'refs/tags/v0.*' | so
 `.gitattributes` marks `crates/gpui_android/**`, `crates/zdroid_runtime/**`, `README.md` and the other fork-owned files as `merge=ours`. Don't enable the driver in your git config: with it on, *every* 3-way merge of those files keeps the current branch's version silently. That covers rebases and cherry-picks of this fork's own stacked branches and merges from Dylan's repo, not just Zed merges. (2026-10: a rebase dropped an entire commit this way.) Enable it only for the Zed merge itself:
 
 ```sh
-git -c merge.ours.driver=true merge v1.29.3
+git -c merge.ours.driver=true merge v1.30.2
 ```
 
 If an earlier setup enabled it, run `git config --unset merge.ours.driver`.
@@ -66,7 +66,7 @@ Follow [UPSTREAM_MERGE.md](UPSTREAM_MERGE.md), with these differences:
   ```
 
 - Remove the files upstream added under `.github/` that would act on the fork (workflows, actions, `renovate.json`), and keep `zdroid_apk.yml`. Keep every other upstream file, including ones the Android build doesn't use: deleting them only causes conflicts on the next sync.
-- `.rules` is upstream's file for AI agents (`CLAUDE.md`, `AGENTS.md` and `GEMINI.md` link to it), with two fork changes to keep when the merge touches it:
+- `AGENTS.md` is upstream's file for AI agents. Zed 1.30 replaced `.rules` with it and deleted the `CLAUDE.md` and `GEMINI.md` links; the fork keeps both, pointing at `AGENTS.md`, so every agent reads the one copy. Keep two fork changes in it when the merge touches it:
   - The **Zdroid fork** section at the top, the fork's rules for agents. Edit fork rules there, not in tool-specific files, so every agent reads them.
   - Upstream's README review-banner rule (the line starting `* HARD RULE: When modifying any source files`) stays deleted. It makes agents add a banner to `README.md` that only a human may delete, which suits Zed's own pull requests but means a manual edit on every pull request here.
 - Reseed the Android app's lockfile from the root one before the `cargo ndk` check. A stale example lock can resolve mismatched versions of crates that upstream bumped together (2026-10: `merman` vs `merman-render`):
@@ -79,12 +79,12 @@ Follow [UPSTREAM_MERGE.md](UPSTREAM_MERGE.md), with these differences:
 - List the upstream files the fork still changes, and drop any patch the new release made unnecessary, for example because upstream fixed the same bug. Each one can conflict again on the next sync:
 
   ```sh
-  git diff --stat v1.29.3 HEAD -- . ':!crates/gpui_android' ':!crates/zdroid_runtime' ':!.github' ':!*.md' ':!Cargo.lock'
+  git diff --stat v1.30.2 HEAD -- . ':!crates/gpui_android' ':!crates/zdroid_runtime' ':!.github' ':!*.md' ':!Cargo.lock'
   ```
 - The Android app can't link the `zed` crate, which is a binary, so it copies the startup code it needs: its `src/zed.rs` copies `crates/zed/src/zed.rs`, its `src/lib.rs` copies a few functions from `crates/zed/src/main.rs`, and `app_menus` in its `src/menu_bar.rs` copies `crates/zed/src/zed/app_menus.rs`. (`crates/zed/src/zed/migrate.rs` is included as it is.) The merge doesn't touch the copies, so port what the release changed in the originals, comparing the previous sync's tag with the new one:
 
   ```sh
-  git diff v1.29.1 v1.29.3 -- crates/zed/src/main.rs crates/zed/src/zed.rs crates/zed/src/zed/app_menus.rs
+  git diff v1.29.3 v1.30.2 -- crates/zed/src/main.rs crates/zed/src/zed.rs crates/zed/src/zed/app_menus.rs
   ```
 - Go through [crates/gpui_android/docs/ahead-of-upstream.md](crates/gpui_android/docs/ahead-of-upstream.md), the features Zdroid implements ahead of Zed. If the release covers one, take upstream's and delete ours.
 - Push the sync branch and open a pull request into `zdroid`. The **Zdroid APK** check builds the full APK. It covers the `cargo ndk` gate, Gradle, and the bundled helper binaries.
@@ -105,7 +105,7 @@ Once Dylan has merged `main` (0.4.3 took 0.13.1's), his branch carries `main`'s 
 
 ```sh
 git checkout zdroid -- .github/workflows/zdroid_apk.yml .github/dependabot.yml \
-  .github/release .github/scripts/zdroid-release-notes.js FORK.md .rules
+  .github/release .github/scripts/zdroid-release-notes.js FORK.md AGENTS.md
 # README.md: keep zdroid's side of the conflict in its fork section
 git diff zdroid | grep -n '^-.*\(FORK\.md\|zdroid_apk\)'    # references main dropped: restore each
 ```
@@ -130,7 +130,7 @@ Fork-specific changes to keep while resolving:
 
 - the APK workflow and Dependabot: `.github/workflows/zdroid_apk.yml`, `.github/dependabot.yml`
 - the release notes files: `.github/release/`, `.github/scripts/zdroid-release-notes.js`
-- this file, the "Zdroid fork" section at the top of `.rules`, and the references to this file elsewhere
+- this file, the "Zdroid fork" section at the top of `AGENTS.md`, and the references to this file elsewhere
 - the "Zdroid fork" section at the top of `README.md`, down to the line under which Dylan's README starts
 - `versionCode`/`versionName`: `main` keeps Dylan's, for him to bump when he releases
 
@@ -143,7 +143,7 @@ git merge zdroid    # modify/delete conflicts in the files above: keep them dele
                     # README.md, a conflict in its fork section: keep main's side
 git rm -r --ignore-unmatch .github/workflows/zdroid_apk.yml .github/dependabot.yml \
   .github/release .github/scripts/zdroid-release-notes.js FORK.md
-# remove the "# Zdroid fork" sections from .rules and the top of README.md, and `git grep FORK.md` for new references
+# remove the "# Zdroid fork" sections from AGENTS.md and the top of README.md, and `git grep FORK.md` for new references
 git commit
 git diff zdroid main --stat    # only the files above and the version numbers
 git push origin main           # updates the pull request on Dylan's repository
