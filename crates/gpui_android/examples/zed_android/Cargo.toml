@@ -81,6 +81,7 @@ parking_lot = "0.12.1"
 notifications = { path = "../../../notifications" }
 paths = { path = "../../../paths" }
 picker = { path = "../../../picker" }
+platform_title_bar = { path = "../../../platform_title_bar" }
 project = { path = "../../../project" }
 prompt_store = { path = "../../../prompt_store" }
 project_panel = { path = "../../../project_panel" }

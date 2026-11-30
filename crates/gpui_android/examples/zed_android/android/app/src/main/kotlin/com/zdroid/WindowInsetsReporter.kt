@@ -34,6 +34,14 @@ class WindowInsetsReporter(
         private set
 
     private var safeArea: Insets = Insets.NONE
+
+    /// Whether the status or navigation bar is on screen, the check Android's
+    /// immersive mode guide makes for full screen. It checks those two rather
+    /// than `systemBars()`, which includes a desktop window's caption bar.
+    /// The bars `enterEdgeToEdge` hides can still be visible: Android's
+    /// multi-window guide says an app in multi-window mode can't hide the
+    /// status bar.
+    private var systemBarsVisible = false
     private var lastReported: IntArray? = null
 
     /// Set while a keyboard animation is prepared or running. Android
@@ -101,6 +109,7 @@ class WindowInsetsReporter(
     /// Returns whether the reported insets changed.
     private fun update(insets: WindowInsetsCompat, ime: Int): Boolean {
         safeArea = insets.getInsets(SAFE_AREA)
+        systemBarsVisible = insets.isVisible(NAVIGATION_BARS) || insets.isVisible(STATUS_BARS)
         if (ime != imeBottom) {
             imeBottom = ime
             onImeBottomChanged(ime)
@@ -110,8 +119,14 @@ class WindowInsetsReporter(
 
     private fun report(): Boolean {
         val obscured = imeBottom + keyboardAccessoryHeight()
-        val values =
-            intArrayOf(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom, obscured)
+        val values = intArrayOf(
+            safeArea.left,
+            safeArea.top,
+            safeArea.right,
+            safeArea.bottom,
+            obscured,
+            if (systemBarsVisible) 1 else 0,
+        )
         if (values.contentEquals(lastReported)) return false
         lastReported = values
         obscuredBottom = obscured
@@ -122,6 +137,7 @@ class WindowInsetsReporter(
             safeArea.right,
             safeArea.bottom,
             obscured,
+            systemBarsVisible,
         )
         return true
     }
@@ -129,11 +145,13 @@ class WindowInsetsReporter(
     private fun describe(): String =
         "safe area (left, top, right, bottom)=(${safeArea.left}, ${safeArea.top}, " +
             "${safeArea.right}, ${safeArea.bottom}) ime bottom=$imeBottom " +
-            "obscured bottom=$obscuredBottom"
+            "obscured bottom=$obscuredBottom system bars visible=$systemBarsVisible"
 
     private companion object {
         const val TAG = "zdroid_insets"
         val IME = WindowInsetsCompat.Type.ime()
+        val NAVIGATION_BARS = WindowInsetsCompat.Type.navigationBars()
+        val STATUS_BARS = WindowInsetsCompat.Type.statusBars()
         val SAFE_AREA =
             WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
     }

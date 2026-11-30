@@ -439,7 +439,10 @@ impl AndroidWindowStatePtr {
                 "AndroidWindow(extra={extra_window_id:?}): {insets:?}, layout size {layout_size:?}"
             );
         }
-        if layout_size != previous_layout_size {
+        // gpui tells views about full screen changes through the window's
+        // bounds observers, which Zed's title bar visibility listens to.
+        let fullscreen_changed = previous.system_bars_visible != insets.system_bars_visible;
+        if layout_size != previous_layout_size || fullscreen_changed {
             self.notify_resize();
         }
         let callback = self.callbacks.borrow_mut().insets_changed.take();
@@ -859,7 +862,7 @@ impl PlatformWindow for AndroidWindow {
     fn toggle_fullscreen(&self) {}
 
     fn is_fullscreen(&self) -> bool {
-        true
+        !self.ptr.state.borrow().insets.system_bars_visible
     }
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {

@@ -16196,6 +16196,7 @@ dependencies = [
  "parking_lot",
  "paths",
  "picker",
+ "platform_title_bar",
  "project",
  "project_bookmarks",
  "project_panel",

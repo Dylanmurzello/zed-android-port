@@ -295,7 +295,12 @@ impl Render for PlatformTitleBar {
             .map(|this| {
                 let show_left_controls = !(sidebar.open && sidebar.side == SidebarSide::Left);
 
-                if window.is_fullscreen() || window.is_simple_fullscreen() {
+                // Android has no traffic lights in the window, full screen
+                // or not, but `PlatformStyle` reports Mac there.
+                if window.is_fullscreen()
+                    || window.is_simple_fullscreen()
+                    || cfg!(target_os = "android")
+                {
                     this.pl_2()
                 } else if self.platform_style == PlatformStyle::Mac && show_left_controls {
                     this.pl(px(TRAFFIC_LIGHT_PADDING))
