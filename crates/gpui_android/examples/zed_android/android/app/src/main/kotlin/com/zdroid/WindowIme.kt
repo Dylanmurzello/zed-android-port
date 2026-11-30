@@ -26,8 +26,12 @@ class WindowIme(
     private val modifierState: () -> Int = { 0 },
     private val clearPendingModifier: () -> Unit = {},
 ) : ImeHost {
-    val insetsReporter =
-        WindowInsetsReporter(imeWindowId, keyboardAccessoryHeight, onImeBottomChanged)
+    val insetsReporter = WindowInsetsReporter(
+        imeWindowId,
+        keyboardAccessoryHeight,
+        onImeBottomChanged,
+        inMultiWindowMode = { activity.isInMultiWindowMode },
+    )
 
     /// Whether the keyboard is up, as the window's insets last said.
     var visible: Boolean = false
