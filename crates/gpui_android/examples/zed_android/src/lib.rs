@@ -69,7 +69,7 @@ fn zed_release_version() -> semver::Version {
     })
 }
 
-// The next three are copies of the functions in Zed's crates/zed/src/main.rs.
+// The next five are copies of the functions in Zed's crates/zed/src/main.rs.
 pub(crate) async fn restore_or_create_workspace(
     app_state: Arc<AppState>,
     cx: &mut AsyncApp,
@@ -135,34 +135,10 @@ pub(crate) async fn restore_or_create_workspace(
         }
 
         if error_count > 0 {
-            let message = if error_count == 1 {
-                "Failed to restore 1 workspace. Check logs for details.".to_string()
-            } else {
-                format!(
-                    "Failed to restore {} workspaces. Check logs for details.",
-                    error_count
-                )
-            };
+            let message = restore_errors_message(error_count);
 
             // Try to find an active workspace to show the toast
-            let toast_shown = cx.update(|cx| {
-                if let Some(window) = cx.active_window()
-                    && let Some(multi_workspace) = window.downcast::<MultiWorkspace>()
-                {
-                    multi_workspace
-                        .update(cx, |multi_workspace, _, cx| {
-                            multi_workspace.workspace().update(cx, |workspace, cx| {
-                                workspace.show_toast(
-                                    Toast::new(NotificationId::unique::<()>(), message.clone()),
-                                    cx,
-                                )
-                            });
-                        })
-                        .ok();
-                    return true;
-                }
-                false
-            });
+            let toast_shown = cx.update(|cx| show_toast_in_active_workspace(&message, cx));
 
             // If we couldn't show a toast (no windows opened successfully),
             // open a fallback empty workspace and show the error there
@@ -232,6 +208,36 @@ pub(crate) async fn restore_or_create_workspace(
     }
 
     Ok(())
+}
+
+fn restore_errors_message(error_count: usize) -> String {
+    if error_count == 1 {
+        "Failed to restore 1 workspace. Check logs for details.".to_string()
+    } else {
+        format!(
+            "Failed to restore {} workspaces. Check logs for details.",
+            error_count
+        )
+    }
+}
+
+fn show_toast_in_active_workspace(message: &str, cx: &mut App) -> bool {
+    if let Some(window) = cx.active_window()
+        && let Some(multi_workspace) = window.downcast::<MultiWorkspace>()
+    {
+        multi_workspace
+            .update(cx, |multi_workspace, _, cx| {
+                multi_workspace.workspace().update(cx, |workspace, cx| {
+                    workspace.show_toast(
+                        Toast::new(NotificationId::unique::<()>(), message.to_string()),
+                        cx,
+                    )
+                });
+            })
+            .ok();
+        return true;
+    }
+    false
 }
 
 async fn restorable_workspaces(
