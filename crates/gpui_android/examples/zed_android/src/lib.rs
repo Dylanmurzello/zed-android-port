@@ -29,7 +29,9 @@ use db::kvp::KeyValueStore;
 use editor::Editor;
 use fs::{Fs, RealFs};
 use futures::{FutureExt as _, StreamExt as _};
-use gpui::{App, AppContext as _, AsyncApp, TaskExt as _, UpdateGlobal as _};
+use gpui::{
+    App, AppContext as _, AsyncApp, Context, Entity, TaskExt as _, UpdateGlobal as _, Window,
+};
 use gpui_tokio::Tokio;
 use log::{error, info};
 use node_runtime::NodeRuntime;
@@ -37,6 +39,7 @@ use onboarding::{FIRST_OPEN, show_onboarding_view};
 use open_path_prompt::OpenPathDelegate;
 use parking_lot::Mutex;
 use picker::Picker;
+use platform_title_bar::TitleBarSettings;
 use project::{DirectoryLister, Project};
 use prompt_store::PromptBuilder;
 use recent_projects::{RemoteSettings, open_remote_project};
@@ -69,7 +72,7 @@ fn zed_release_version() -> semver::Version {
     })
 }
 
-// The next three are copies of the functions in Zed's crates/zed/src/main.rs.
+// The next five are copies of the functions in Zed's crates/zed/src/main.rs.
 pub(crate) async fn restore_or_create_workspace(
     app_state: Arc<AppState>,
     cx: &mut AsyncApp,
@@ -135,34 +138,10 @@ pub(crate) async fn restore_or_create_workspace(
         }
 
         if error_count > 0 {
-            let message = if error_count == 1 {
-                "Failed to restore 1 workspace. Check logs for details.".to_string()
-            } else {
-                format!(
-                    "Failed to restore {} workspaces. Check logs for details.",
-                    error_count
-                )
-            };
+            let message = restore_errors_message(error_count);
 
             // Try to find an active workspace to show the toast
-            let toast_shown = cx.update(|cx| {
-                if let Some(window) = cx.active_window()
-                    && let Some(multi_workspace) = window.downcast::<MultiWorkspace>()
-                {
-                    multi_workspace
-                        .update(cx, |multi_workspace, _, cx| {
-                            multi_workspace.workspace().update(cx, |workspace, cx| {
-                                workspace.show_toast(
-                                    Toast::new(NotificationId::unique::<()>(), message.clone()),
-                                    cx,
-                                )
-                            });
-                        })
-                        .ok();
-                    return true;
-                }
-                false
-            });
+            let toast_shown = cx.update(|cx| show_toast_in_active_workspace(&message, cx));
 
             // If we couldn't show a toast (no windows opened successfully),
             // open a fallback empty workspace and show the error there
@@ -232,6 +211,36 @@ pub(crate) async fn restore_or_create_workspace(
     }
 
     Ok(())
+}
+
+fn restore_errors_message(error_count: usize) -> String {
+    if error_count == 1 {
+        "Failed to restore 1 workspace. Check logs for details.".to_string()
+    } else {
+        format!(
+            "Failed to restore {} workspaces. Check logs for details.",
+            error_count
+        )
+    }
+}
+
+fn show_toast_in_active_workspace(message: &str, cx: &mut App) -> bool {
+    if let Some(window) = cx.active_window()
+        && let Some(multi_workspace) = window.downcast::<MultiWorkspace>()
+    {
+        multi_workspace
+            .update(cx, |multi_workspace, _, cx| {
+                multi_workspace.workspace().update(cx, |workspace, cx| {
+                    workspace.show_toast(
+                        Toast::new(NotificationId::unique::<()>(), message.to_string()),
+                        cx,
+                    )
+                });
+            })
+            .ok();
+        return true;
+    }
+    false
 }
 
 async fn restorable_workspaces(
@@ -1314,7 +1323,16 @@ fn boot(
             title_bar::TitleBar::new(weak_workspace.clone(), menu_bar.downgrade(), inner_cx)
         });
         let header = cx.new(|_| header::Header::new(menu_bar, title_bar));
-        workspace.set_titlebar_item(header.into(), window, cx);
+        apply_title_bar_visibility(&header, workspace, window, cx);
+        cx.observe_global_in::<SettingsStore>(window, {
+            let header = header.clone();
+            move |workspace, window, cx| apply_title_bar_visibility(&header, workspace, window, cx)
+        })
+        .detach();
+        cx.observe_window_bounds(window, move |workspace, window, cx| {
+            apply_title_bar_visibility(&header, workspace, window, cx)
+        })
+        .detach();
 
         let soft_keyboard_button = cx.new(android_input::SoftKeyboardButton::new);
         workspace.status_bar().update(cx, |status_bar, cx| {
@@ -1410,6 +1428,24 @@ fn boot(
     .detach_and_log_err(cx);
 
     Ok(())
+}
+
+/// `apply_title_bar_visibility` in Zed's `crates/title_bar/src/title_bar.rs`,
+/// with the app's header in place of Zed's title bar. The header is kept
+/// while hidden, since `ToggleAppMenuBar` is registered for its menu bar.
+fn apply_title_bar_visibility(
+    header: &Entity<header::Header>,
+    workspace: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let visible = TitleBarSettings::is_title_bar_visible(window, cx);
+
+    if !visible {
+        workspace.clear_titlebar_item(window, cx);
+    } else if workspace.titlebar_item().is_none() {
+        workspace.set_titlebar_item(header.clone().into(), window, cx);
+    }
 }
 
 /// Opens each file as `zed <file>` does on the desktop: in the window whose

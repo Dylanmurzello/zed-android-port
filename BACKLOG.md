@@ -6,7 +6,7 @@ Remaining Android feature gaps, device reports and unfixed review findings. Ever
 
 The app initializes upstream `agent_ui` and `acp_tools`, including the agent panel and context-server UI; `agent`, `acp_thread`, and `context_server` are transitive dependencies.
 
-Since 0.9.17 the app also runs Zed's model providers (`copilot_chat::init`, `language_model::init`, `language_models::init`, `web_search::init`, in the order of Zed's `main()`), so the native agent and the inline assistant work with your own API keys, including OpenAI-compatible endpoints (a LiteLLM gateway, for example). An Android-gated edit to `language_models::register_language_model_providers` leaves out the local model servers (Ollama, LM Studio, llama.cpp); a remote one can be added as an OpenAI-compatible provider. The gate has to be at registration: user-defined compatible providers can share those IDs, so unregistering afterwards would remove them too. Zed accounts stay out: the app skips `client::init` (sign-in actions), `RefreshLlmTokenListener`, `web_search_providers::init` and `copilot_ui::init`, and three Android-gated edits to Zed's crates hide the rest: `language_models::register_language_model_providers` skips the Zed-hosted provider (constructing it needs `RefreshLlmTokenListener`, which panics when it isn't registered), `ai_onboarding::AgentPanelOnboarding` shows only the API-key setup, and `AgentPanel::should_render_new_user_onboarding` ignores empty history. Zed doesn't call `language_models::init_extension_proxy` at v1.29.3, so extension-provided model providers stay off here too; enable them when Zed does.
+Since 0.9.17 the app also runs Zed's model providers (`copilot_chat::init`, `language_model::init`, `language_models::init`, `web_search::init`, in the order of Zed's `main()`), so the native agent and the inline assistant work with your own API keys, including OpenAI-compatible endpoints (a LiteLLM gateway, for example). An Android-gated edit to `language_models::register_language_model_providers` leaves out the local model servers (Ollama, LM Studio, llama.cpp); a remote one can be added as an OpenAI-compatible provider. The gate has to be at registration: user-defined compatible providers can share those IDs, so unregistering afterwards would remove them too. Zed accounts stay out: the app skips `client::init` (sign-in actions), `RefreshLlmTokenListener`, `web_search_providers::init` and `copilot_ui::init`, and three Android-gated edits to Zed's crates hide the rest: `language_models::register_language_model_providers` skips the Zed-hosted provider (constructing it needs `RefreshLlmTokenListener`, which panics when it isn't registered), `ai_onboarding::AgentPanelOnboarding` shows only the API-key setup, and `AgentPanel::should_render_new_user_onboarding` ignores empty history. Zed doesn't call `language_models::init_extension_proxy` at v1.30.2, so extension-provided model providers stay off here too; enable them when Zed does.
 
 Still unverified on a device: streamed responses and tool calls through an OpenAI-compatible endpoint, inline edits, API keys surviving a restart (Android Keystore), Copilot Chat's GitHub sign-in, and local MCP servers in the Ubuntu runtime (including the sandbox fallback), as opposed to servers on an SSH host. Copilot edit prediction is not initialized. Android's API-key card in a native agent thread has no dismiss button (Zed's card has one through `ZedAiOnboarding`), so it stays until a provider is configured.
 
@@ -16,13 +16,11 @@ Still unverified on a device: streamed responses and tool calls through an OpenA
 
 Seen on 2026-11-12: a 3-second finger drag (`adb shell input swipe`) over `uv.lock`, with the editor filling the window, presented 70–85 frames a second, and 39–68% of the gaps between frames were longer than one refresh. With the terminal panel taking the bottom half, the same drag ran at 115 a second with one late frame in 125, so the cost grows with the text on screen.
 
-A profile on 0.9.21 (2026-10-29) found `android_main` spending about 12.5 ms of CPU per frame on the prime core at its maximum clock, so the CPU scheduler can't help; a performance hint session changed nothing (`crates/gpui_android/docs/workarounds/choreographer-vsync.md`). Each frame's main-thread time split into painting glyphs (24%: `TextSystem::raster_bounds` 12.6% and `WgpuAtlas::get_or_insert_with` 8.6% of the thread's own time, two locked hash lookups per glyph per frame), the editor's layout (about 20%), sorting sprites and uploading them to the GPU (about 10%), and stack switching (7%), the only part desktop doesn't pay. 0.9.23 removed the stack switching (`crates/gpui_android/docs/workarounds/stacker-android-stack-limit.md`). The per-glyph lookups, unchanged at Zed v1.29.3, are the largest remaining cost, and reducing them means changing gpui's glyph caching.
+A profile on 0.9.21 (2026-10-29) found `android_main` spending about 12.5 ms of CPU per frame on the prime core at its maximum clock, so the CPU scheduler can't help; a performance hint session changed nothing (`crates/gpui_android/docs/workarounds/choreographer-vsync.md`). Each frame's main-thread time split into painting glyphs (24%: `TextSystem::raster_bounds` 12.6% and `WgpuAtlas::get_or_insert_with` 8.6% of the thread's own time, two locked hash lookups per glyph per frame), the editor's layout (about 20%), sorting sprites and uploading them to the GPU (about 10%), and stack switching (7%), the only part desktop doesn't pay. 0.9.23 removed the stack switching (`crates/gpui_android/docs/workarounds/stacker-android-stack-limit.md`). The per-glyph lookups, unchanged at Zed v1.30.2, are the largest remaining cost, and reducing them means changing gpui's glyph caching.
 
 ## 0.19.1 device checks
 
-0.19.1 merges Zed v1.29.3 and renames the remote server Zdroid installs on an SSH host. On the tablet on 2026-11-21, Zdroid downloaded `zed-remote-server-zdroid-1.29.3`, removed an unused older `zdroid-1.29.1` and kept a running `zdroid-1.29.0` and a newer `zdroid-1.30.0`; desktop Zed's 1.29.3 server, started while Zdroid was disconnected, removed a `stable-1.29.1` placeholder and kept Zdroid's binary, and Zdroid then reconnected without downloading; the text finder's list emptied when the query stopped matching. Still to check:
-
-- Start a Claude and a Codex thread in the agent panel in an SSH project.
+0.19.1 merges Zed v1.29.3 and renames the remote server Zdroid installs on an SSH host. On the tablet on 2026-11-21, Zdroid downloaded `zed-remote-server-zdroid-1.29.3`, removed an unused older `zdroid-1.29.1` and kept a running `zdroid-1.29.0` and a newer `zdroid-1.30.0`; desktop Zed's 1.29.3 server, started while Zdroid was disconnected, removed a `stable-1.29.1` placeholder and kept Zdroid's binary, and Zdroid then reconnected without downloading; the text finder's list emptied when the query stopped matching. On 2026-11-22 with 0.20.0, a new Claude Agent thread and a new Codex thread in an SSH project on that host each answered, the server's agents running on the host, and Zdroid reconnected to its `zdroid-1.29.3` binary without downloading it again.
 
 ## 0.20.0 device checks
 
@@ -32,10 +30,33 @@ A profile on 0.9.21 (2026-10-29) found `android_main` spending about 12.5 ms of 
 - **Open with** opened the file in a new tab, both for a `file://` link and for a `content://media/…` link (sent with `am start` to `OpenFileActivity`; 0.19.1 ignored the same handoff).
 - A finger drag that started 20 px (logical) beside the divider between two panes moved it, keeping the finger's offset; 0.19.1's 16 px area wouldn't have reached. One that started 40 px beside it left the divider in place.
 - The environment a new terminal's shell gets from Zdroid has no `PWD`, `OLDPWD`, `SHLVL` or `LD_*`, its `SHLVL` is 1, and a login shell in the home folder shows `~`.
+- A tap with the S Pen's side button held opened the context menu, as a right-click does (checked by the tablet's owner).
 
-Still to check:
+## 0.20.1 device checks
 
-- A tap with the S Pen's side button held opens the context menu, as a right-click does.
+0.20.1 merges Dylan's 0.4.5: his release of this fork's 0.20.0 with two fixes. Still to check:
+
+- With a login shell whose startup files take longer than 15 seconds (a `sleep 20` in `~/.zshrc`, say), a tool installed after the capture ends into a folder only the shell's PATH adds (mise's, for example) is on Zed's PATH a couple of seconds later, without a restart.
+- When Zdroid installs a newer remote server on an SSH host, it keeps an older `zed-remote-server-zdroid-*` binary that a process runs and removes an unused one. Its first new server is 0.21.0's, for Zed v1.30.2.
+
+## 0.21.0 device checks
+
+0.21.0 merges Zed v1.30.2. Still to check:
+
+- Text, icons, selections, diagnostics squiggles and the git gutter draw as before, in the editor, the terminal and pop-up windows: 1.30 reworked gpui's wgpu renderer (a depth buffer against overdraw, new batching, new path rendering), which Android draws through. Scroll a long file and compare frames with `dumpsys SurfaceFlinger --latency`.
+- An SSH project downloads `zed-remote-server-zdroid-1.30.2`, and a new Claude Agent and a new Codex thread answer there.
+- A local agent from the registry (Claude Agent's `linux-aarch64` archive, Codex's npm package) still installs and starts: 1.30 rewrote how the registry picks a platform, and Android maps itself to `linux` in `current_platform_keys`.
+- rust-analyzer still downloads its `aarch64-unknown-linux-gnu` build: 1.30 moved the libc probe to `util::libc_type`, which the fork builds for Android too.
+- The SSH password prompt still opens and accepts a password (Zed now pins `async-task` from smol-rs, with the same waker fix).
+
+## 0.21.1 device checks
+
+0.21.1 makes Zed 1.30's `title_bar.show` setting work. The app's header (the menus and the title bar) follows it as Zed's title bar does, and a window counts as full screen while Android reports neither its status bar nor its navigation bar visible, the check Android's immersive mode guide makes. Still to check:
+
+- `"title_bar": { "show": "never" }` hides the header and `"always"` brings it back, without a restart.
+- `"hide_in_full_screen"` hides it in the main window filling the screen, and shows it in a Samsung DeX window and in split screen, where Android's multi-window guide says an app can't hide the status bar.
+- Revealing the system bars with a swipe from the screen's edge doesn't flash the header in and out. Android's docs don't say whether `isVisible` counts those transient bars; the `zdroid_insets` lines in logcat end with `system bars visible=…`.
+- In a DeX window, the Settings window's title bar keeps its small left padding, with no gap for macOS's window buttons.
 
 ## Open findings from the 2026-10-26 and 2026-10-27 reviews
 
@@ -99,7 +120,6 @@ An audit of `crates/gpui_android`'s input code found 22 problems; these are stil
 **Mouse and trackpad**
 
 4. **Gpui is never told when the pointer leaves a window.** Android sends `HOVER_EXIT` before every press too, so it doesn't mean that. The hover-status callback is stored but never called, and `is_hovered` returns false, so hover highlights can stay after the pointer leaves.
-5. **S Pen buttons aren't mapped.** `button_from_state` ignores the stylus button bits, so the pen's side button doesn't right-click.
 
 **Touch**
 
@@ -115,13 +135,13 @@ An audit of `crates/gpui_android`'s input code found 22 problems; these are stil
 
 Left from the 2026-08-07 merge, which brought upstream's mobile APIs, and upstream bugs seen on the tablet. Recheck these at each Zed sync.
 
-- **Back handler and text input configuration.** gpui_android doesn't implement `set_back_handler` or `set_text_input_configuration`. Nothing in Zed v1.29.3 calls the first, and gpui forwards the second but no Zed crate supplies a configuration. `crates/gpui_android/docs/ahead-of-upstream.md` says what to grep for at each sync.
-- **Embedded run loop and dispatcher.** `Application::run_embedded` still invokes `Platform::run`, and `ThreadedDispatcher` is gated to tests and benchmarks at v1.29.3, so neither replaces the Android event loop or dispatcher. Recheck if upstream adds a production mobile dispatcher.
-- **`spawn_when_idle`.** `AndroidDispatcher` doesn't implement `dispatch_on_main_thread_when_idle` or `idle_time_remaining`, so `ForegroundExecutor::spawn_when_idle` falls back to a low-priority main-thread task and ignores its timeout. Nothing in Zed v1.29.3 calls it.
+- **Back handler and text input configuration.** gpui_android doesn't implement `set_back_handler` or `set_text_input_configuration`. Nothing in Zed v1.30.2 calls the first, and gpui forwards the second but no Zed crate supplies a configuration. `crates/gpui_android/docs/ahead-of-upstream.md` says what to grep for at each sync.
+- **Embedded run loop and dispatcher.** `Application::run_embedded` still invokes `Platform::run`, and `ThreadedDispatcher` is gated to tests and benchmarks at v1.30.2, so neither replaces the Android event loop or dispatcher. Recheck if upstream adds a production mobile dispatcher.
+- **`spawn_when_idle`.** `AndroidDispatcher` doesn't implement `dispatch_on_main_thread_when_idle` or `idle_time_remaining`, so `ForegroundExecutor::spawn_when_idle` falls back to a low-priority main-thread task and ignores its timeout. Nothing in Zed v1.30.2 calls it.
 - **Audit git CLI spawn sites.** git2 is gone; `crates/git/src/repository.rs` and `project/src/git_store.rs` spawn `git` per operation through the farm and the engine loader (verified working on-device for status/trust). Sweep for spawn sites that assume desktop git semantics (pager, hooks, credential helpers) under the runtime's git.
-- **The `sandbox` crate on Android.** The app pulls it in through `agent`, `acp_thread` and `agent_ui`, and on Android its `wrap()` returns `SandboxError::UnsupportedPlatform`. Check which agent tool calls reach it and what the user sees then.
-- **Idle remote connections stop sending heartbeats.** In `crates/remote/src/remote_client.rs::heartbeat`, a successful ping takes the `continue` branch, which skips re-arming `keepalive_timer`, so the next ping waits until the server sends something. On the tablet (0.17.1, 2026-11-12) an idle SSH project sent nothing for minutes, and a stalled session went unnoticed until a file was opened; after that, five missed pings started the reconnect as intended. The code matches v1.29.3. Check: leave a remote project idle, `kill -STOP` its `sshd-session` on the host, and look for "No heartbeat from server" in logcat within 10 s.
-- **Closing a remote project leaves its connection open.** After Close Project on an SSH project, and after Remove Server on a server connected from the Open Remote dialog, the ssh master and the server's proxy kept running (0.17.1, 2026-11-12), so something still holds the project. `multi_workspace.rs` matches v1.29.3; not traced further. The master is Zdroid's child and ends with the app. Check: close the remote project, then `adb shell "ps -A | grep 'ssh -N'"` should list nothing.
+- **The `sandbox` crate on Android.** The app pulls it in through `agent`, `acp_thread` and `agent_ui`, and on Android its `wrap()` returns `SandboxError::UnsupportedPlatform`. Check which agent tool calls reach it and what the user sees then. Zed 1.30's Linux sandbox (`sandbox_linux`) can't fill in: it starts each command in new user, mount and network namespaces, and creating a user namespace fails on the tablet (`unshare -U` returns EINVAL, which is also why Codex's bubblewrap doesn't start).
+- **Idle remote connections stop sending heartbeats.** In `crates/remote/src/remote_client.rs::heartbeat`, a successful ping takes the `continue` branch, which skips re-arming `keepalive_timer`, so the next ping waits until the server sends something. On the tablet (0.17.1, 2026-11-12) an idle SSH project sent nothing for minutes, and a stalled session went unnoticed until a file was opened; after that, five missed pings started the reconnect as intended. The code matches v1.30.2. Check: leave a remote project idle, `kill -STOP` its `sshd-session` on the host, and look for "No heartbeat from server" in logcat within 10 s.
+- **Closing a remote project leaves its connection open.** After Close Project on an SSH project, and after Remove Server on a server connected from the Open Remote dialog, the ssh master and the server's proxy kept running (0.17.1, 2026-11-12), so something still holds the project. `multi_workspace.rs` changed in 1.30 only for the title bar and focus; not traced further. The master is Zdroid's child and ends with the app. Check: close the remote project, then `adb shell "ps -A | grep 'ssh -N'"` should list nothing.
 
 ## Open items carried over from the pre-0.4.4 backlog
 

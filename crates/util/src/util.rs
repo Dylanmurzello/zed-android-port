@@ -7,6 +7,10 @@ pub mod archive;
 pub mod command;
 #[cfg(not(target_family = "wasm"))]
 pub mod fs;
+// Android downloads Linux builds of rust-analyzer and probes the runtime's
+// libc for them (`util::runtime_os`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub mod libc_type;
 #[cfg(not(target_family = "wasm"))]
 pub mod process;
 #[cfg(not(target_family = "wasm"))]

@@ -71,6 +71,8 @@ object NativeBridge {
     /// pixels: the `systemBars() | displayCutout()` insets, and how far the
     /// on-screen keyboard and the programming extras row on it reach up
     /// from the window's bottom edge. Rust lays gpui out above them.
+    /// [systemBarsVisible] is whether the status or navigation bar is on
+    /// screen; the window is full screen while neither is.
     /// Handled in `crates/gpui_android/src/insets.rs`.
     external fun nativeOnWindowInsetsChanged(
         windowId: Long,
@@ -79,6 +81,7 @@ object NativeBridge {
         safeAreaRight: Int,
         safeAreaBottom: Int,
         obscuredBottom: Int,
+        systemBarsVisible: Boolean,
     )
 
     /// MotionEvent fields marshaled into primitive arrays (we can't share
