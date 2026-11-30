@@ -32,11 +32,9 @@ A profile on 0.9.21 (2026-10-29) found `android_main` spending about 12.5 ms of 
 - The environment a new terminal's shell gets from Zdroid has no `PWD`, `OLDPWD`, `SHLVL` or `LD_*`, its `SHLVL` is 1, and a login shell in the home folder shows `~`.
 - A tap with the S Pen's side button held opened the context menu, as a right-click does (checked by the tablet's owner).
 
-## 0.21.1 device checks
+## Open from the 0.21.1 checks, 2026-11-30
 
-0.21.1 makes Zed 1.30's `title_bar.show` work. On the tablet on 2026-11-30, the header followed `never` and `always` without a restart, `hide_in_full_screen` hid it in the main window filling the screen, a swipe from the top edge that showed the bars for a moment left it hidden (Android sent no insets for those transient bars), and the Settings window's title bar kept its small left padding. That build called a window full screen when its insets reported neither status nor navigation bar visible, and while the Settings window had focus, One UI reported its navigation bar visible to the main window with an empty frame, so the main window's header appeared behind Settings. The window now counts as full screen outside multi-window mode instead. Still to check on a build with that change:
-
-- With `hide_in_full_screen`, the main window's header stays hidden while the Settings window is open and focused, and shows in split screen and in a Samsung DeX window.
+- **In split screen, the status bar covers the top of Zdroid's window (seen).** Android doesn't let an app in multi-window mode hide the status bar, and a split-screen window starts under it: the main window reported a top safe area of 45 px and drew its menu row beneath the status bar. The inset reaches gpui as `Window::insets().safe_area`, but `AndroidWindowState::layout_bounds` (`crates/gpui_android/src/window.rs`) moves the layout only for the keyboard, and Zed's workspace doesn't read the insets. A freeform window, which sits below the status bar, reported no top inset.
 
 ## Open findings from the 2026-10-26 and 2026-10-27 reviews
 
