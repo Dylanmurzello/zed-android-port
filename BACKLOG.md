@@ -12,9 +12,9 @@ Still unverified on a device: streamed responses and tool calls through an OpenA
 
 **External agents under the Ubuntu runtime.** Codex comes from the ACP registry as an npm package, which Zed installs with its managed Node into `external_agents/registry/npx/` under its data directory (`LocalRegistryNpxAgent` in `agent_server_store.rs`). The managed Node is a Linux build that runs in the runtime, so npm picks the glibc `linux-arm64` build of its CLI, which reads the runtime's `/etc/resolv.conf` and CA certificates. By 2026-11-19 the registry gave Claude Agent as a `linux-aarch64` archive instead (adapter 0.108.1, with its own `claude`), which Zed unpacks into `external_agents/registry/claude-acp/` and which runs through the loader in the runtime with root's home (0.19.0 on the tablet). A local Claude thread needs a Claude login in the runtime's `/root/.claude`. The tablet had none, so its threads ended with "Authentication required" (as they had since at least 2026-11-12, with the npm adapter), and logging in with the panel's Authenticate button is unverified. Codex's command sandbox doesn't start locally, as the release caveats say.
 
-## Scrolling a full-window editor runs at 70–85 fps on the 120 Hz panel
+## Scrolling a full-window editor runs at 65–85 fps on the 120 Hz panel
 
-Seen on 2026-11-12: a 3-second finger drag (`adb shell input swipe`) over `uv.lock`, with the editor filling the window, presented 70–85 frames a second, and 39–68% of the gaps between frames were longer than one refresh. With the terminal panel taking the bottom half, the same drag ran at 115 a second with one late frame in 125, so the cost grows with the text on screen.
+Seen on 2026-11-12: a 3-second finger drag (`adb shell input swipe`) over `uv.lock`, with the editor filling the window, presented 70–85 frames a second, and 39–68% of the gaps between frames were longer than one refresh. With the terminal panel taking the bottom half, the same drag ran at 115 a second with one late frame in 125, so the cost grows with the text on screen. On 2026-11-30, with 0.21.1 (Zed v1.30.2, which reworked gpui's wgpu renderer), the same drag over the zoomed editor presented 65 frames a second in each of three runs, with 84% of the gaps longer than one refresh. The tablet was on battery with Battery Saver off, thermal status 0 and the panel at 120 Hz; no build from before 1.30 could run beside it for an A/B, since installing an older `versionCode` needs an uninstall.
 
 A profile on 0.9.21 (2026-10-29) found `android_main` spending about 12.5 ms of CPU per frame on the prime core at its maximum clock, so the CPU scheduler can't help; a performance hint session changed nothing (`crates/gpui_android/docs/workarounds/choreographer-vsync.md`). Each frame's main-thread time split into painting glyphs (24%: `TextSystem::raster_bounds` 12.6% and `WgpuAtlas::get_or_insert_with` 8.6% of the thread's own time, two locked hash lookups per glyph per frame), the editor's layout (about 20%), sorting sprites and uploading them to the GPU (about 10%), and stack switching (7%), the only part desktop doesn't pay. 0.9.23 removed the stack switching (`crates/gpui_android/docs/workarounds/stacker-android-stack-limit.md`). The per-glyph lookups, unchanged at Zed v1.30.2, are the largest remaining cost, and reducing them means changing gpui's glyph caching.
 
@@ -32,31 +32,11 @@ A profile on 0.9.21 (2026-10-29) found `android_main` spending about 12.5 ms of 
 - The environment a new terminal's shell gets from Zdroid has no `PWD`, `OLDPWD`, `SHLVL` or `LD_*`, its `SHLVL` is 1, and a login shell in the home folder shows `~`.
 - A tap with the S Pen's side button held opened the context menu, as a right-click does (checked by the tablet's owner).
 
-## 0.20.1 device checks
-
-0.20.1 merges Dylan's 0.4.5: his release of this fork's 0.20.0 with two fixes. Still to check:
-
-- With a login shell whose startup files take longer than 15 seconds (a `sleep 20` in `~/.zshrc`, say), a tool installed after the capture ends into a folder only the shell's PATH adds (mise's, for example) is on Zed's PATH a couple of seconds later, without a restart.
-- When Zdroid installs a newer remote server on an SSH host, it keeps an older `zed-remote-server-zdroid-*` binary that a process runs and removes an unused one. Its first new server is 0.21.0's, for Zed v1.30.2.
-
-## 0.21.0 device checks
-
-0.21.0 merges Zed v1.30.2. Still to check:
-
-- Text, icons, selections, diagnostics squiggles and the git gutter draw as before, in the editor, the terminal and pop-up windows: 1.30 reworked gpui's wgpu renderer (a depth buffer against overdraw, new batching, new path rendering), which Android draws through. Scroll a long file and compare frames with `dumpsys SurfaceFlinger --latency` as in FORK.md.
-- An SSH project downloads `zed-remote-server-zdroid-1.30.2`, and a new Claude Agent and a new Codex thread answer there.
-- A local agent from the registry (Claude Agent's `linux-aarch64` archive, Codex's npm package) still installs and starts: 1.30 rewrote how the registry picks a platform, and Android maps itself to `linux` in `current_platform_keys`.
-- rust-analyzer still downloads its `aarch64-unknown-linux-gnu` build: 1.30 moved the libc probe to `util::libc_type`, which the fork builds for Android too.
-- The SSH password prompt still opens and accepts a password (Zed now pins `async-task` from smol-rs, with the same waker fix).
-
 ## 0.21.1 device checks
 
-0.21.1 makes Zed 1.30's `title_bar.show` setting work. The app's header (the menus and the title bar) follows it as Zed's title bar does, and a window counts as full screen while Android reports neither its status bar nor its navigation bar visible, the check Android's immersive mode guide makes. Still to check:
+0.21.1 makes Zed 1.30's `title_bar.show` work. On the tablet on 2026-11-30, the header followed `never` and `always` without a restart, `hide_in_full_screen` hid it in the main window filling the screen, a swipe from the top edge that showed the bars for a moment left it hidden (Android sent no insets for those transient bars), and the Settings window's title bar kept its small left padding. That build called a window full screen when its insets reported neither status nor navigation bar visible, and while the Settings window had focus, One UI reported its navigation bar visible to the main window with an empty frame, so the main window's header appeared behind Settings. The window now counts as full screen outside multi-window mode instead. Still to check on a build with that change:
 
-- `"title_bar": { "show": "never" }` hides the header and `"always"` brings it back, without a restart.
-- `"hide_in_full_screen"` hides it in the main window filling the screen, and shows it in a Samsung DeX window and in split screen, where Android's multi-window guide says an app can't hide the status bar.
-- Revealing the system bars with a swipe from the screen's edge doesn't flash the header in and out. Android's docs don't say whether `isVisible` counts those transient bars; the `zdroid_insets` lines in logcat end with `system bars visible=…`.
-- In a DeX window, the Settings window's title bar keeps its small left padding, with no gap for macOS's window buttons.
+- With `hide_in_full_screen`, the main window's header stays hidden while the Settings window is open and focused, and shows in split screen and in a Samsung DeX window.
 
 ## Open findings from the 2026-10-26 and 2026-10-27 reviews
 
@@ -142,6 +122,7 @@ Left from the 2026-08-07 merge, which brought upstream's mobile APIs, and upstre
 - **The `sandbox` crate on Android.** The app pulls it in through `agent`, `acp_thread` and `agent_ui`, and on Android its `wrap()` returns `SandboxError::UnsupportedPlatform`. Check which agent tool calls reach it and what the user sees then. Zed 1.30's Linux sandbox (`sandbox_linux`) can't fill in: it starts each command in new user, mount and network namespaces, and creating a user namespace fails on the tablet (`unshare -U` returns EINVAL, which is also why Codex's bubblewrap doesn't start).
 - **Idle remote connections stop sending heartbeats.** In `crates/remote/src/remote_client.rs::heartbeat`, a successful ping takes the `continue` branch, which skips re-arming `keepalive_timer`, so the next ping waits until the server sends something. On the tablet (0.17.1, 2026-11-12) an idle SSH project sent nothing for minutes, and a stalled session went unnoticed until a file was opened; after that, five missed pings started the reconnect as intended. The code matches v1.30.2. Check: leave a remote project idle, `kill -STOP` its `sshd-session` on the host, and look for "No heartbeat from server" in logcat within 10 s.
 - **Closing a remote project leaves its connection open.** After Close Project on an SSH project, and after Remove Server on a server connected from the Open Remote dialog, the ssh master and the server's proxy kept running (0.17.1, 2026-11-12), so something still holds the project. `multi_workspace.rs` changed in 1.30 only for the title bar and focus; not traced further. The master is Zdroid's child and ends with the app. Check: close the remote project, then `adb shell "ps -A | grep 'ssh -N'"` should list nothing.
+- **Replacing settings.json by rename stops Zed reloading it.** On the tablet with 0.21.1 (2026-11-30), after `sed -i` replaced `<files>/config/settings.json` with a new file, later edits written in place weren't applied until Zdroid restarted. `watch_config_file` (`crates/settings/src/settings_file.rs`) watches the file itself through `fs_watcher::watch`, which Android runs as Linux does apart from the poll-watcher check, so desktop Linux likely behaves the same; not checked there.
 
 ## Open items carried over from the pre-0.4.4 backlog
 
