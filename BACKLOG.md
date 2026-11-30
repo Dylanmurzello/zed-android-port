@@ -32,6 +32,13 @@ A profile on 0.9.21 (2026-10-29) found `android_main` spending about 12.5 ms of 
 - The environment a new terminal's shell gets from Zdroid has no `PWD`, `OLDPWD`, `SHLVL` or `LD_*`, its `SHLVL` is 1, and a login shell in the home folder shows `~`.
 - A tap with the S Pen's side button held opened the context menu, as a right-click does (checked by the tablet's owner).
 
+## 0.20.1 device checks
+
+0.20.1 merges Dylan's 0.4.5: his release of this fork's 0.20.0 with two fixes. Still to check:
+
+- With a login shell whose startup files take longer than 15 seconds (a `sleep 20` in `~/.zshrc`, say), a tool installed after the capture ends into a folder only the shell's PATH adds (mise's, for example) is on Zed's PATH a couple of seconds later, without a restart.
+- When Zdroid installs a newer remote server on an SSH host, it keeps an older `zed-remote-server-zdroid-*` binary that a process runs and removes an unused one. Its first new server is 0.21.0's, for Zed v1.30.2.
+
 ## Open findings from the 2026-10-26 and 2026-10-27 reviews
 
 The Android audit, the review of that week's PR stack and the two upstream-divergence audits found these.

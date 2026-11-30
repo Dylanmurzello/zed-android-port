@@ -15,7 +15,7 @@ Known issues are listed in each release's notes, from [`.github/release/caveats.
 
 ### What the fork adds
 
-Dylan's 0.4.3 took everything below through Zdroid 0.14.1. The fork keeps merging each Zed release, and carries what his repository doesn't have yet.
+Dylan's 0.4.5 took everything below through Zdroid 0.20.0. The fork keeps merging each Zed release, and carries what his repository doesn't have yet.
 
 **Zed, kept current**
 
