@@ -1,6 +1,7 @@
 package com.zdroid
 
 import android.app.ActivityManager
+import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
@@ -125,6 +126,11 @@ class ExtraWindowActivity : AppCompatActivity(), ZdroidWindow {
         super.onWindowFocusChanged(hasFocus)
         if (surfaceView == null) return
         NativeBridge.nativeOnExtraFocusChanged(windowId, hasFocus)
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        ime.insetsReporter.refresh()
     }
 
     /// Key events go to gpui here: this Activity has no GameActivity input

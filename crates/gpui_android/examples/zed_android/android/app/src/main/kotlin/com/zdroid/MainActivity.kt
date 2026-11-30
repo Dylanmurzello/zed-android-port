@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Rect
 import android.graphics.drawable.Animatable
@@ -309,6 +310,11 @@ class MainActivity : GameActivity(), ZdroidWindow {
         // The setting may have changed while the system's settings were in
         // front, in case the observer didn't fire.
         refreshPhysicalKeyboard()
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        ime.insetsReporter.refresh()
     }
 
     /// Starts the Activity that hosts an extra gpui window, as a freeform
