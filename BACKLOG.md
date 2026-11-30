@@ -49,9 +49,14 @@ A profile on 0.9.21 (2026-10-29) found `android_main` spending about 12.5 ms of 
 - rust-analyzer still downloads its `aarch64-unknown-linux-gnu` build: 1.30 moved the libc probe to `util::libc_type`, which the fork builds for Android too.
 - The SSH password prompt still opens and accepts a password (Zed now pins `async-task` from smol-rs, with the same waker fix).
 
-## Zed 1.30's `title_bar.show` has no effect
+## 0.21.1 device checks
 
-Zed 1.30 added `title_bar.show` (`always`, `never`, `hide_in_full_screen`), and Settings lists it, but Zed's `title_bar` crate implements it, and the app draws its own title bar (`crates/gpui_android/examples/zed_android/src/title_bar.rs`). Taking it would mean doing for the app's title bar what `apply_title_bar_visibility` in `crates/title_bar/src/title_bar.rs` does for Zed's: clear or set the workspace's title bar item when `TitleBarSettings::is_title_bar_visible` changes.
+0.21.1 makes Zed 1.30's `title_bar.show` setting work. The app's header (the menus and the title bar) follows it as Zed's title bar does, and a window counts as full screen while Android reports neither its status bar nor its navigation bar visible, the check Android's immersive mode guide makes. Still to check:
+
+- `"title_bar": { "show": "never" }` hides the header and `"always"` brings it back, without a restart.
+- `"hide_in_full_screen"` hides it in the main window filling the screen, and shows it in a Samsung DeX window and in split screen, where Android's multi-window guide says an app can't hide the status bar.
+- Revealing the system bars with a swipe from the screen's edge doesn't flash the header in and out. Android's docs don't say whether `isVisible` counts those transient bars; the `zdroid_insets` lines in logcat end with `system bars visible=…`.
+- In a DeX window, the Settings window's title bar keeps its small left padding, with no gap for macOS's window buttons.
 
 ## Open findings from the 2026-10-26 and 2026-10-27 reviews
 

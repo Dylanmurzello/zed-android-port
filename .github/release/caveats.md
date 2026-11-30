@@ -10,7 +10,6 @@
 - On GPUs without dual-source blending, such as the Exynos 2100's Mali-G78, text is anti-aliased in grayscale rather than by subpixel.
 - On One UI with gesture navigation, Android's gesture area covers the status bar: a finger can't press its buttons, and a mouse or trackpad only reaches their top edge. Use the command palette.
 - A keyboard with a built-in touchpad that Android reports as one device isn't recognized as a keyboard: the keyboard button stays in the status bar, and tapping text can show the on-screen keyboard.
-- The title bar's **Show** setting (`title_bar.show`), new in Zed 1.30, has no effect: Zdroid draws its own title bar.
 - **Reveal in File Manager** opens the folder in Android's Files app without selecting the file, since Android has no way to do that. **Reveal in File Manager** and **Open in Default App** work for your home folder and shared storage.
 - Zed's own agent and inline assistant work with your API keys (hosted providers and OpenAI-compatible endpoints). Zed-hosted models, Zed sign-in, web search, local model servers (Ollama, LM Studio, llama.cpp) and edit prediction aren't available.
 - Codex's own sandbox needs bubblewrap and Linux namespaces, which Android doesn't give an app, so with its default permissions every command Codex runs fails with `error building bubblewrap command`. Give it full access: `codex -s danger-full-access` in the terminal, **Full access** in the agent panel's permissions menu. It can then change any file Zdroid can reach.
