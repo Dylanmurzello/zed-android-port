@@ -47,6 +47,11 @@ The Android audit, the review of that week's PR stack and the two upstream-diver
 
 - **Terminal touch scrolling moves by whole rows.** A finger drag on the terminal scrolls the grid a row per row of travel, because `Terminal::determine_scroll_lines` (`crates/terminal/src/terminal.rs`) turns pixels into whole lines. That reads as stepping next to the editor's pixel scrolling. A sub-row variant would keep a fractional offset in the terminal element and round it at paint. Deferred: correct as it is, and the editor's touch scrolling is where the time went.
 
+## Findings from the 0.4.5 gate, 2026-12-02
+
+- **A relative path that crosses into a binding resolves inside the rootfs.** From the guest root, `tar czf x.tgz data/user/0/com.zdroid/files/config` found no such file while `ls /data/user/0/com.zdroid/files/config` listed it. Relative paths are handed to the kernel as they are, against the host cwd (the translated guest cwd), so `data/user/...` lands in the dummy mount chain the installer seeds inside the rootfs instead of in the files-dir binding. Absolute paths and `tar -C <absolute dir>` work. A fix would translate a relative path whose leading components reach a binding's guest path whenever the cwd lies above that binding, at the cost of a component compare per relative path syscall.
+- **`/etc/timezone` is gone after the essentials job.** The installer seeds it beside `/etc/localtime`, and Ubuntu 26.04's tzdata postinst removes the legacy file when the package installs, so a fresh install ends without it. `/etc/localtime` is what tzdata and `date` use, so the seed is moot once the essentials are in; the release gate checks `readlink /etc/localtime`. Drop the seed or leave it.
+
 ## Open from the final pass, 2026-10-31
 
 Seen on the tablet while testing 0.11.0, none of them caused by that release:
