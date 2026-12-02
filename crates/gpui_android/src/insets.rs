@@ -22,6 +22,10 @@ pub(crate) struct PhysicalInsets {
     /// programming extras row while it's shown on the keyboard, reach up
     /// from the window's bottom edge; every frame while the keyboard slides.
     pub(crate) obscured_bottom: i32,
+    /// The Activity's `isInMultiWindowMode`. Every window asks to hide the
+    /// system bars, which Android allows outside multi-window mode, so the
+    /// window is full screen while this is false (`WindowInsetsReporter.kt`).
+    pub(crate) in_multi_window_mode: bool,
 }
 
 /// The main window's id on the JNI bridge, `MainActivity.PRIMARY_WINDOW_ID`. Extra
@@ -69,6 +73,7 @@ pub extern "system" fn Java_com_zdroid_NativeBridge_nativeOnWindowInsetsChanged<
     safe_area_right: i32,
     safe_area_bottom: i32,
     obscured_bottom: i32,
+    in_multi_window_mode: jni::sys::jboolean,
 ) {
     let insets = PhysicalInsets {
         safe_area_left,
@@ -76,6 +81,7 @@ pub extern "system" fn Java_com_zdroid_NativeBridge_nativeOnWindowInsetsChanged<
         safe_area_right,
         safe_area_bottom,
         obscured_bottom,
+        in_multi_window_mode: in_multi_window_mode != 0,
     };
     reported_insets().insert(window_id as u64, insets);
     CHANGED.store(true, Ordering::Release);

@@ -19,10 +19,21 @@ import androidx.core.view.WindowInsetsCompat
 /// while none is shown; it counts as covered too. Call [refresh] when it
 /// changes. [onImeBottomChanged] gets the keyboard's height whenever it
 /// changes, every frame while it slides, to move such a view with it.
+///
+/// [inMultiWindowMode] is the Activity's `isInMultiWindowMode`, reported with
+/// the insets as whether the window is full screen; call [refresh] from
+/// `onMultiWindowModeChanged`. Every Zdroid window asks to hide the system bars
+/// (`enterEdgeToEdge`), and Android's multi-window guide says an app in
+/// multi-window mode can't hide the status bar, so a window is full screen
+/// exactly when it isn't in that mode. The insets' own `isVisible`, the check
+/// Android's immersive mode guide shows, counted One UI's navigation bar as
+/// visible in the main window while Zdroid's Settings window had focus, though
+/// its frame was empty and nothing was drawn.
 class WindowInsetsReporter(
     private val windowId: Long,
     private val keyboardAccessoryHeight: () -> Int = { 0 },
     private val onImeBottomChanged: (Int) -> Unit = {},
+    private val inMultiWindowMode: () -> Boolean = { false },
 ) {
     /// The keyboard's bottom inset, in physical pixels.
     var imeBottom: Int = 0
@@ -34,6 +45,7 @@ class WindowInsetsReporter(
         private set
 
     private var safeArea: Insets = Insets.NONE
+    private var multiWindow = false
     private var lastReported: IntArray? = null
 
     /// Set while a keyboard animation is prepared or running. Android
@@ -110,8 +122,15 @@ class WindowInsetsReporter(
 
     private fun report(): Boolean {
         val obscured = imeBottom + keyboardAccessoryHeight()
-        val values =
-            intArrayOf(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom, obscured)
+        multiWindow = inMultiWindowMode()
+        val values = intArrayOf(
+            safeArea.left,
+            safeArea.top,
+            safeArea.right,
+            safeArea.bottom,
+            obscured,
+            if (multiWindow) 1 else 0,
+        )
         if (values.contentEquals(lastReported)) return false
         lastReported = values
         obscuredBottom = obscured
@@ -122,6 +141,7 @@ class WindowInsetsReporter(
             safeArea.right,
             safeArea.bottom,
             obscured,
+            multiWindow,
         )
         return true
     }
@@ -129,7 +149,7 @@ class WindowInsetsReporter(
     private fun describe(): String =
         "safe area (left, top, right, bottom)=(${safeArea.left}, ${safeArea.top}, " +
             "${safeArea.right}, ${safeArea.bottom}) ime bottom=$imeBottom " +
-            "obscured bottom=$obscuredBottom"
+            "obscured bottom=$obscuredBottom multi-window=$multiWindow"
 
     private companion object {
         const val TAG = "zdroid_insets"
