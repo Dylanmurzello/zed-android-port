@@ -100,7 +100,7 @@ git push origin "$VERSION"
 
 ### 6. Stage the APK + write release notes
 
-Copy the APK to a versioned name and write notes to a temp file:
+Copy the APK to a versioned name and write notes to a temp file. macOS sweeps `/tmp` entries that go untouched for a few days, so a release that waits on a device gate loses its staged APK and notes there (0.4.5 did, over a week's pause); when the gate is not the same day, stage under a durable folder and copy to `/tmp` for the commands below:
 
 ```sh
 mkdir -p /tmp/zdroid-release-build
