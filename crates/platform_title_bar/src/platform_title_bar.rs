@@ -57,8 +57,12 @@ pub struct SidebarWindowControls {
 
 impl SidebarWindowControls {
     pub fn new(sidebar_side: SidebarSide, window: &Window, cx: &App) -> Self {
+        // Android has no window controls, full screen or not: a DeX window's
+        // title bar lies outside the surface and split screen has none, while
+        // `PlatformStyle` reports Mac there.
         let visible = !window.is_fullscreen()
             && !window.is_simple_fullscreen()
+            && !cfg!(target_os = "android")
             && TitleBarSettings::is_title_bar_visible(window, cx);
         let is_macos = cfg!(target_os = "macos");
         let on_left = sidebar_side == SidebarSide::Left;
