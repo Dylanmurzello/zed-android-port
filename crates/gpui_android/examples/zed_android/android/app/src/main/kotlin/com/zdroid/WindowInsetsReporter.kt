@@ -101,12 +101,13 @@ class WindowInsetsReporter(
         }
     }
 
-    /// Reports again after [keyboardAccessoryHeight] changed.
+    /// Reports again after [keyboardAccessoryHeight] or the Activity's
+    /// multi-window mode changed.
     fun refresh() {
         // Nothing to correct before the first insets arrive.
         if (lastReported == null) return
         if (report()) {
-            Log.i(TAG, "w=$windowId keyboard accessory changed: ${describe()}")
+            Log.i(TAG, "w=$windowId refreshed after a keyboard accessory or multi-window change: ${describe()}")
         }
     }
 

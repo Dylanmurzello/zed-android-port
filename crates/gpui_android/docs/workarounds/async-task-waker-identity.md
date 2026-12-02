@@ -5,7 +5,7 @@
 `015845a` before), which carries the same one-line fix, so this fork doesn't
 vendor the crate; the bounded drain stays.
 **Phase / Commit:** rootfs engine, chunk 2 (remote development check)
-**Files:** `crates/gpui_android/vendor/async-task/` (one line in `src/raw.rs::RawTask::run`), `crates/gpui_android/examples/zed_android/Cargo.toml` (`[patch.crates-io] async-task`), `crates/gpui_android/src/platform.rs` (bounded drain in `AndroidPlatform::run`)
+**Files:** `crates/gpui_android/examples/zed_android/Cargo.toml` (`[patch.crates-io] async-task`, the same pinned revision as the root workspace), `crates/gpui_android/src/platform.rs` (bounded drain in `AndroidPlatform::run`)
 
 ## Problem
 
@@ -31,10 +31,11 @@ ends while a runnable re-enqueues itself, so input and painting never ran.
 
 ## Solution
 
-- The vendored async-task builds the run-time waker from the header's vtable
+- The one-line fix builds the run-time waker from the header's vtable
   pointer, the one clones already use, so `will_wake` holds between a task's
-  waker and its clones. The Android app's `[patch.crates-io]` points at the
-  vendored copy; the root workspace keeps upstream's pinned git revision.
+  waker and its clones. Zed's pinned `smol-rs/async-task` revision carries it
+  (smol-rs/async-task#108); the root workspace and the Android app's
+  `[patch.crates-io]` both point at that revision.
 - `AndroidPlatform::run` collects the runnables queued at the start of a pass
   and runs only those. A task that re-enqueues itself still costs CPU, but
   input and painting get their turn every pass.
@@ -45,8 +46,8 @@ Changing the consumer (async-io) is not possible from here, and the desktop
 builds do not show the problem because the two references happen to merge
 there. A proxy waker in the executor would fix the symptom for every future
 but adds an allocation and an atomic per task; the one-line change in
-async-task is where the identity is actually broken. Upstream should take the
-same line; until then the vendored copy carries it.
+async-task is where the identity is actually broken. Upstream took the same
+line (smol-rs/async-task#108), and Zed pins that revision since 1.30.
 
 ## Failure mode
 
@@ -57,4 +58,3 @@ that never passes "Connecting". Look for a poll loop with `will_wake` false.
 ## See also
 
 - `remote-development-on-android.md`
-- `UPSTREAM_MERGE.md`, "Vendored crates"
