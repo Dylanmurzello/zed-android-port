@@ -20,6 +20,8 @@ Semver-flavored, `vMAJOR.MINOR.PATCH`:
 
 Don't reuse a tag that shipped. A release that was pulled within the hour (deleted release and tag) is the one exception: the next build keeps the public version name and tag, and raises `versionCode` by one so a device that installed the pulled APK still updates in place (Android accepts an equal `versionCode` for a sideload, but the higher one removes any doubt). Don't add a new version with a hyphen suffix (e.g. `v0.1.1-hotfix`) — just bump PATCH.
 
+A second kind of pull: a release superseded within hours by a bigger one that contains it (0.4.5 into 0.4.6, 2026-12-02). Publish the bigger release first with the combined notes, then delete the smaller release and its tag; keep the bigger release's own, higher version so devices that installed the pulled one still update (equal names mean no update to the in-app updater). The bump commits stay in history. Fold stacked rounds before gating instead when you can; the device gate costs the same for one version as for two.
+
 ## End-to-end flow
 
 ### 1. Make sure code is on `main` and pushed
