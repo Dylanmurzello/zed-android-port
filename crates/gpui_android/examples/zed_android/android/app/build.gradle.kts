@@ -273,8 +273,8 @@ android {
         // raw /sdcard paths need All files access (MANAGE_EXTERNAL_STORAGE);
         // see AndroidManifest.xml.
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.4.6"
+        versionCode = 26
+        versionName = "0.4.5"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
