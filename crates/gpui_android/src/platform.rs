@@ -269,20 +269,11 @@ impl AndroidCommon {
         let (dispatcher, main_receiver) = AndroidDispatcher::new(android_app);
         let dispatcher = Arc::new(dispatcher);
 
-        // `new_without_system_fonts` skips fontdb's automatic
-        // platform-font discovery (which on Android scans /system/fonts/
-        // anyway, but we previously avoided it because the cost was
-        // unbounded). Now we opt back in to /system/fonts/ specifically
-        // — that dir alone is well-bounded (~70 .ttf/.otf files, ~60ms
-        // first-load on a high-end device) and surfaces NotoSansSymbols2,
-        // NotoColorEmoji, DroidSansMono, plus the full Noto family for
-        // CJK / Cyrillic / Arabic / etc. Without this fallback, prompts
-        // and statuslines that use powerline glyphs (`❯` U+276F),
-        // dingbats (`✻` U+273B), or any non-Latin codepoint render as
-        // tofu boxes because Lilex + IBM Plex Sans only cover basic
-        // Latin / extended Latin.
+        // fontdb's system font discovery has no Android case, so Android's
+        // fonts are added here. Zed's bundled fonts cover Latin only;
+        // symbols such as `❯`, other scripts and emoji come from Android's.
         let cosmic = gpui_wgpu::CosmicTextSystem::new_without_system_fonts("Lilex");
-        cosmic.load_fonts_dir("/system/fonts");
+        load_system_fonts(&cosmic);
         // The folders fontconfig reads on desktop Linux, where desktop Zed
         // finds the user's fonts: the home folder's, and the runtime's for
         // fonts installed with apt. The terminal is drawn here, so a font
@@ -339,6 +330,73 @@ fn appearance_from_config(android_app: &AndroidApp) -> WindowAppearance {
         UiModeNight::Yes => WindowAppearance::Dark,
         _ => WindowAppearance::Light,
     }
+}
+
+/// Loads the fonts Android draws its own text with, in the order its font
+/// configuration lists them. When none of the families cosmic-text names
+/// covers a character, it tries every font, emoji fonts first and equals in
+/// load order, so the vendor's emoji font, which One UI lists first, wins
+/// as it does in other apps. Fonts whose color glyphs gpui can't draw are
+/// left out; see
+/// `crates/gpui_android/docs/workarounds/colrv1-emoji.md`.
+fn load_system_fonts(text_system: &gpui_wgpu::CosmicTextSystem) {
+    let started = Instant::now();
+    // Android lists a file once for each family, weight and collection
+    // index it serves.
+    let mut fonts: Vec<(PathBuf, usize)> = Vec::new();
+    for font in ndk::font::SystemFontIterator::new().into_iter().flatten() {
+        if !fonts.iter().any(|(path, _)| path == font.path()) {
+            fonts.push((font.path().to_path_buf(), font.collection_index()));
+        }
+    }
+    if fonts.is_empty() {
+        log::warn!("fonts: Android listed no system fonts, loading /system/fonts instead");
+        text_system.load_fonts_dir("/system/fonts");
+        return;
+    }
+
+    let mut skipped = Vec::new();
+    for (path, collection_index) in &fonts {
+        match has_only_colr_version_1_color(path, *collection_index) {
+            Ok(true) => {
+                skipped.push(path.display());
+                continue;
+            }
+            Ok(false) => {}
+            Err(error) => log::warn!("fonts: couldn't read {}'s tables: {error}", path.display()),
+        }
+        if let Err(error) = text_system.load_font_file(path) {
+            log::warn!("fonts: couldn't load {}: {error}", path.display());
+        }
+    }
+    log::info!(
+        "fonts: loaded {} of Android's {} font files in {:?}, leaving out {skipped:?}",
+        fonts.len() - skipped.len(),
+        fonts.len(),
+        started.elapsed()
+    );
+}
+
+/// Whether a font's color glyphs are all COLR version 1 paints, which swash,
+/// gpui's rasterizer, doesn't draw: it reads COLR version 0 layers and CBDT
+/// and sbix bitmaps. Android 13 and later ship Noto Color Emoji this way, and
+/// the outlines under its emoji are empty, so each one drew as a blank cell.
+fn has_only_colr_version_1_color(path: &Path, collection_index: usize) -> Result<bool> {
+    let file = std::fs::File::open(path)?;
+    // SAFETY: Android's font files are read-only, so the mapping can't change
+    // while it's read. Mapping reads only the pages the table lookups touch.
+    let data = unsafe { memmap2::Mmap::map(&file)? };
+    let face = ttf_parser::RawFace::parse(&data, u32::try_from(collection_index)?)?;
+    let has_table = |tag: &[u8; 4]| face.table(ttf_parser::Tag::from_bytes(tag)).is_some();
+    let Some(colr) = face.table(ttf_parser::Tag::from_bytes(b"COLR")) else {
+        return Ok(false);
+    };
+    // The header's second field counts the glyphs with version 0 layers.
+    let version_0_glyphs = colr
+        .get(2..4)
+        .and_then(|count| <[u8; 2]>::try_from(count).ok())
+        .map_or(0, u16::from_be_bytes);
+    Ok(version_0_glyphs == 0 && !has_table(b"CBDT") && !has_table(b"sbix"))
 }
 
 fn call_activity_with_path(android_app: &AndroidApp, method: &str, path: &Path) {

@@ -173,6 +173,13 @@ impl CosmicTextSystem {
     pub fn load_fonts_dir(&self, dir: impl AsRef<std::path::Path>) {
         self.0.write().font_system.db_mut().load_fonts_dir(dir);
     }
+
+    /// Registers every face in the font file at `path`. Android lists its
+    /// system fonts file by file, in the order it falls back through them.
+    #[cfg(target_os = "android")]
+    pub fn load_font_file(&self, path: &std::path::Path) -> std::io::Result<()> {
+        self.0.write().font_system.db_mut().load_font_file(path)
+    }
 }
 
 impl PlatformTextSystem for CosmicTextSystem {
