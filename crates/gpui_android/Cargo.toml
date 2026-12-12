@@ -21,9 +21,11 @@ calloop = "0.14.3"
 futures.workspace = true
 libc.workspace = true
 log.workspace = true
+memmap2 = "0.9"
 ndk = { version = "0.9", features = ["nativewindow", "api-level-31"] }
 raw-window-handle = "0.6"
 serde_json.workspace = true
+ttf-parser = "0.25"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 util.workspace = true
 uuid.workspace = true
