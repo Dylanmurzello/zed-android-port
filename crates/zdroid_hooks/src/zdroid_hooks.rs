@@ -1,5 +1,5 @@
 //! The Android code that Zed's crates call from small `cfg(target_os =
-//! "android")` blocks: process spawning (`gpui_util`, `util::command`), path
+//! "android")` blocks: process spawning (`util::command`), path
 //! spelling (`fs`), a path lookup fallback and the project environment
 //! (`project`), and the program Zed's shell capture runs (`util`). Keeping
 //! it here leaves one call in each of those crates, which are merged at
@@ -82,9 +82,9 @@ pub fn respell_kernel_path(path: &Path) -> Option<PathBuf> {
     Some(editor.join(rest))
 }
 
-/// `gpui_util::new_std_command` on Android, which `util::command::Command`
-/// also starts from, so synchronous and asynchronous spawns are routed the
-/// same way.
+/// `util::new_std_command` on Android, which `util::command::Command` also
+/// starts from, so synchronous and asynchronous spawns are routed the same
+/// way.
 ///
 /// The app runs on bionic, but the programs Zed keeps under the files dir
 /// (its Node, downloaded language servers and debug adapters) are Linux

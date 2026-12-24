@@ -11,7 +11,15 @@ pub use darwin::{Child, Command, Stdio};
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000_u32;
 
+#[cfg(not(target_os = "android"))]
 pub use gpui_util::new_std_command;
+
+/// On Android, spawns are routed into the runtime's userland, which gpui's
+/// function doesn't do.
+#[cfg(target_os = "android")]
+pub fn new_std_command(program: impl AsRef<OsStr>) -> std::process::Command {
+    zdroid_hooks::new_std_command(program)
+}
 
 pub fn new_command(program: impl AsRef<OsStr>) -> Command {
     Command::new(program)

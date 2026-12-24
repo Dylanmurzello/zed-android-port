@@ -5,7 +5,8 @@
 //! them into taps, pans with momentum and long presses. That recognizer follows
 //! one touch at a time, so `TouchFeed` resolves two-finger gestures itself: a
 //! two-finger tap becomes a secondary click, and a two-finger drag a single touch
-//! at the fingers' centroid.
+//! at the fingers' centroid. Its taps carry no modifiers either, so a tap with a
+//! key held becomes a click here.
 //!
 //! Each `AndroidWindowState` owns its own `TouchFeed`, so gestures in different
 //! windows can't interfere.
@@ -37,6 +38,19 @@ struct OpenTouch {
     /// Whether the touch has left the touch slop around its start, which
     /// makes it a pan in gpui's recognizer for good.
     left_slop: bool,
+    /// When gpui's recognizer turns the touch into a long press unless it
+    /// moves first. `None` for a touch the recognizer doesn't follow.
+    long_press_at: Option<Instant>,
+}
+
+impl OpenTouch {
+    /// Whether lifting the finger now is a tap in gpui's recognizer.
+    fn is_tap(&self, now: Instant) -> bool {
+        !self.left_slop
+            && self
+                .long_press_at
+                .is_some_and(|long_press_at| now < long_press_at)
+    }
 }
 
 #[derive(Default)]
@@ -75,6 +89,7 @@ impl TwoFingerGesture {
 /// Feeds one window's finger input to gpui's touch gesture recognizer.
 pub(crate) struct TouchFeed {
     touch_slop: Pixels,
+    long_press_duration: Duration,
     /// gpui forbids reusing a `TouchId`, and Android numbers pointers from
     /// 0 again in every gesture, so ids come from a counter that only grows.
     next_touch_id: u64,
@@ -84,9 +99,12 @@ pub(crate) struct TouchFeed {
 }
 
 impl TouchFeed {
-    pub(crate) fn new(touch_slop: Pixels) -> Self {
+    /// `touch_slop` and `long_press_duration` are the window's
+    /// `GestureTuning` values, which gpui's recognizer uses too.
+    pub(crate) fn new(touch_slop: Pixels, long_press_duration: Duration) -> Self {
         Self {
             touch_slop,
+            long_press_duration,
             next_touch_id: 0,
             open_touches: HashMap::default(),
             two_finger: TwoFingerGesture::None,
@@ -94,7 +112,8 @@ impl TouchFeed {
     }
 
     /// `now` is when the event arrived. Batched history samples aren't
-    /// replayed: gpui timestamps touches as they arrive, so they would look
+    /// replayed: the touches carry no sample time (`TouchEvent::timestamp`),
+    /// so gpui stamps them as they arrive, and replayed samples would look
     /// simultaneous and distort the fling speed.
     pub(crate) fn on_event(&mut self, event: &Motion, now: Instant) -> Vec<PlatformInput> {
         let mut out = Vec::new();
@@ -104,7 +123,7 @@ impl TouchFeed {
                 if let Some(pointer) = event.pointers.first()
                     && !is_palm(pointer)
                 {
-                    self.start(pointer, &mut out);
+                    self.start(pointer, now, &mut out);
                 }
             }
             MotionAction::PointerDown => {
@@ -138,13 +157,20 @@ impl TouchFeed {
         out
     }
 
-    fn start(&mut self, pointer: &MotionPointer, out: &mut Vec<PlatformInput>) {
+    fn start(&mut self, pointer: &MotionPointer, now: Instant, out: &mut Vec<PlatformInput>) {
         if let Some(touch) = self.open_touches.remove(&pointer.id) {
             out.push(touch_input(touch.id, TouchPhase::Cancelled, touch.position));
         }
         let Some(id) = self.allocate_touch_id() else {
             return;
         };
+        // gpui's recognizer follows the first touch to land and ignores the
+        // others until it lifts. `now` is from before gpui sees the touch, so
+        // this is no later than the recognizer's own deadline.
+        let long_press_at = self
+            .open_touches
+            .is_empty()
+            .then(|| now + self.long_press_duration);
         self.open_touches.insert(
             pointer.id,
             OpenTouch {
@@ -152,6 +178,7 @@ impl TouchFeed {
                 start: pointer.position,
                 position: pointer.position,
                 left_slop: false,
+                long_press_at,
             },
         );
         out.push(touch_input(id, TouchPhase::Started, pointer.position));
@@ -190,7 +217,7 @@ impl TouchFeed {
                     };
                 } else {
                     // gpui ignores it while it follows the first finger.
-                    self.start(pointer, out);
+                    self.start(pointer, now, out);
                 }
             }
             TwoFingerGesture::Pending { .. } | TwoFingerGesture::Panning { .. } => {
@@ -281,6 +308,7 @@ impl TouchFeed {
                 start: centroid,
                 position: centroid,
                 left_slop: false,
+                long_press_at: None,
             },
             fingers,
         }
@@ -294,12 +322,33 @@ impl TouchFeed {
         out: &mut Vec<PlatformInput>,
     ) {
         if let Some(touch) = self.open_touches.remove(&pointer.id) {
-            let phase = if event.canceled {
-                TouchPhase::Cancelled
+            let modifiers = modifiers_from_meta(event.meta_state);
+            if event.canceled {
+                out.push(touch_input(
+                    touch.id,
+                    TouchPhase::Cancelled,
+                    pointer.position,
+                ));
+            } else if modifiers.modified() && touch.is_tap(now) {
+                // gpui's recognizer builds its taps without modifiers, so a
+                // tap with a key held, such as Ctrl+tap on a link, is clicked
+                // here instead. Each is a single click: the recognizer, which
+                // counts double taps, doesn't see them.
+                out.push(touch_input(
+                    touch.id,
+                    TouchPhase::Cancelled,
+                    pointer.position,
+                ));
+                out.push(button_down(
+                    MouseButton::Left,
+                    pointer.position,
+                    modifiers,
+                    1,
+                ));
+                out.push(button_up(MouseButton::Left, pointer.position, modifiers, 1));
             } else {
-                TouchPhase::Ended
-            };
-            out.push(touch_input(touch.id, phase, pointer.position));
+                out.push(touch_input(touch.id, TouchPhase::Ended, pointer.position));
+            }
         }
         if !self.two_finger.follows(pointer.id) {
             return;
@@ -396,19 +445,22 @@ fn touch_input(id: TouchId, phase: TouchPhase, position: Point<Pixels>) -> Platf
         position,
         predicted_position: None,
         force: None,
+        timestamp: None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use android_activity::input::{MetaState, Source};
-    use gpui::px;
+    use gpui::{Modifiers, px};
 
     use super::*;
 
     #[derive(Debug, PartialEq)]
     enum Output {
         Touch(u64, TouchPhase, (f32, f32)),
+        PrimaryDown((f32, f32), Modifiers),
+        PrimaryUp((f32, f32), Modifiers),
         SecondaryDown((f32, f32)),
         SecondaryUp((f32, f32)),
     }
@@ -420,6 +472,14 @@ mod tests {
             .map(|input| match input {
                 PlatformInput::Touch(touch) => {
                     Output::Touch(touch.id.0, touch.phase, coordinates(touch.position))
+                }
+                PlatformInput::MouseDown(down) if down.button == MouseButton::Left => {
+                    assert_eq!(down.click_count, 1);
+                    Output::PrimaryDown(coordinates(down.position), down.modifiers)
+                }
+                PlatformInput::MouseUp(up) if up.button == MouseButton::Left => {
+                    assert_eq!(up.click_count, 1);
+                    Output::PrimaryUp(coordinates(up.position), up.modifiers)
                 }
                 PlatformInput::MouseDown(down) if down.button == MouseButton::Right => {
                     Output::SecondaryDown(coordinates(down.position))
@@ -466,8 +526,86 @@ mod tests {
         event_at(action, 0, pointers)
     }
 
+    const LONG_PRESS: Duration = Duration::from_millis(400);
+
+    /// `KeyEvent.META_CTRL_ON`.
+    const META_CTRL_ON: u32 = 0x1000;
+
     fn feed() -> TouchFeed {
-        TouchFeed::new(px(8.0))
+        TouchFeed::new(px(8.0), LONG_PRESS)
+    }
+
+    fn with_control(mut event: Motion) -> Motion {
+        event.meta_state = MetaState(META_CTRL_ON);
+        event
+    }
+
+    #[test]
+    fn a_tap_with_a_modifier_held_is_a_click_with_it() {
+        let mut feed = feed();
+        let now = Instant::now();
+        let down = with_control(event(MotionAction::Down, vec![finger(0, 10.0, 10.0)]));
+        let up = with_control(event(MotionAction::Up, vec![finger(0, 12.0, 10.0)]));
+        assert_eq!(
+            outputs(feed.on_event(&down, now)),
+            [Output::Touch(0, TouchPhase::Started, (10.0, 10.0))]
+        );
+        assert_eq!(
+            outputs(feed.on_event(&up, now + LONG_PRESS / 2)),
+            [
+                Output::Touch(0, TouchPhase::Cancelled, (12.0, 10.0)),
+                Output::PrimaryDown((12.0, 10.0), Modifiers::control()),
+                Output::PrimaryUp((12.0, 10.0), Modifiers::control()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_modifier_leaves_long_presses_and_pans_to_gpui() {
+        let mut feed = feed();
+        let now = Instant::now();
+        let down = with_control(event(MotionAction::Down, vec![finger(0, 10.0, 10.0)]));
+        let up = with_control(event(MotionAction::Up, vec![finger(0, 10.0, 10.0)]));
+        feed.on_event(&down, now);
+        assert_eq!(
+            outputs(feed.on_event(&up, now + LONG_PRESS)),
+            [Output::Touch(0, TouchPhase::Ended, (10.0, 10.0))]
+        );
+
+        feed.on_event(&down, now);
+        let moved = with_control(event(MotionAction::Move, vec![finger(0, 10.0, 40.0)]));
+        feed.on_event(&moved, now);
+        let back = with_control(event(MotionAction::Up, vec![finger(0, 10.0, 10.0)]));
+        assert_eq!(
+            outputs(feed.on_event(&back, now)),
+            [Output::Touch(1, TouchPhase::Ended, (10.0, 10.0))]
+        );
+    }
+
+    #[test]
+    fn a_modifier_tap_needs_the_touch_gpui_follows() {
+        let mut feed = feed();
+        let now = Instant::now();
+        feed.on_event(&event(MotionAction::Down, vec![finger(0, 10.0, 10.0)]), now);
+        feed.on_event(&event(MotionAction::Move, vec![finger(0, 10.0, 40.0)]), now);
+        let second_down = event_at(
+            MotionAction::PointerDown,
+            1,
+            vec![finger(0, 10.0, 40.0), finger(1, 200.0, 200.0)],
+        );
+        assert_eq!(
+            outputs(feed.on_event(&second_down, now)),
+            [Output::Touch(1, TouchPhase::Started, (200.0, 200.0))]
+        );
+        let second_up = with_control(event_at(
+            MotionAction::PointerUp,
+            1,
+            vec![finger(0, 10.0, 40.0), finger(1, 200.0, 200.0)],
+        ));
+        assert_eq!(
+            outputs(feed.on_event(&second_up, now)),
+            [Output::Touch(1, TouchPhase::Ended, (200.0, 200.0))]
+        );
     }
 
     #[test]
