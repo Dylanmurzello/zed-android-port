@@ -23,7 +23,7 @@ Android's SDK also has `CLASSIFICATION_PINCH` (not logged). Both classifications
 
 A pointer's events are a mouse's, in `events/mouse.rs`. A pointer's event with a classification is a gesture, whose fake fingers aren't presses, and GameActivity's events don't carry the classification, so `MainActivity.dispatchTouchEvent` sends these over JNI before a view can take them for touches.
 
-A two-finger swipe is a pointer scroll, which is what `ScrollSource::Pointer` documents and what `gpui_ios` sends, with gpui's `PointerFling` for the glide. It isn't a touch: a touch could tap, long press, or grab a scrollbar or pane splitter under the pointer, and would switch gpui to touch input. A pinch does nothing yet.
+A two-finger swipe is a pointer scroll, which is what `ScrollSource::Pointer` documents and what `gpui_ios` sends, with `PointerFling` (`events/fling.rs`) for the glide. It isn't a touch: a touch could tap, long press, or grab a scrollbar or pane splitter under the pointer, and would switch gpui to touch input. A pinch does nothing yet.
 
 ## The gesture areas
 

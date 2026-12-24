@@ -3,8 +3,7 @@
 **Status:** Active
 **Phase / Commit:** Zdroid 0.22.1
 **Files:** `crates/gpui_android/src/platform.rs` (`load_system_fonts`,
-`has_only_colr_version_1_color`), `crates/gpui_wgpu/src/cosmic_text_system.rs`
-(`load_font_file`)
+`has_only_colr_version_1_color`, `map_font_file`, `add_mapped_fonts`)
 
 ## Problem
 
@@ -57,6 +56,15 @@ On the tablet the iterator lists 237 of the 275 files in `/system/fonts`, in
 `fonts.xml` order; for CJK it lists Samsung's `SECCJK-Regular.ttc` and leaves
 out `NotoSansCJK-Regular.ttc`. If it lists nothing, the app loads the folder
 as before.
+
+Since 0.23.0, which builds gpui unchanged from its own repository, the fonts
+reach gpui through `PlatformTextSystem::add_fonts`, its public way to add a
+font. That takes font data, not a path, so each listed file is mapped once
+(`map_font_file`), checked through that mapping, and handed over as borrowed
+data (`add_mapped_fonts`). The mappings are kept for as long as the app runs.
+A mapped font costs memory only for the pages the text system reads, as it
+did while fontdb mapped the files itself. The fonts of the home folder and
+the runtime are added the same way (`font_files_in`, `add_font_files`).
 
 ## Why this works
 

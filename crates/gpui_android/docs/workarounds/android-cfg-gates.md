@@ -22,7 +22,7 @@ Every behavior change is behind `cfg(target_os = "android")`:
 - The Android settings page (`page_data/android.rs`) and the onboarding sections (`AndroidBasicsSections`) are added behind the cfg; the Privacy toggles stay on every platform, with telemetry off by default in the app's default settings.
 - Zed's own prompt renderer (`ui_prompt.rs`), which the Android platform always uses since it has no system dialog: the dialog is sized to the window (width minus 32 px, capped at 36 rem, height minus 32 px), scrolls, and its buttons are 48 px tall. Writeup: [android-confirmation-prompts.md](android-confirmation-prompts.md).
 
-Additions other platforms never call stay ungated (`Panel::snap_size`, `App::active_drag_value`, `CosmicTextSystem::load_fonts_dir`, `Workspace::drag_dock_edge`). The audio, livekit and call gates this document once described are gone: the app does not build those crates.
+Additions other platforms never call stay ungated (`Panel::snap_size`, `Workspace::drag_dock_edge`). The audio, livekit and call gates this document once described are gone: the app does not build those crates.
 
 ## Failure mode if regressed
 

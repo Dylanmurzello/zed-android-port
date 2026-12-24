@@ -41,7 +41,7 @@ git for-each-ref --format='%(refname:short) %(objectname)' 'refs/tags/v0.*' | so
 `.gitattributes` marks `crates/gpui_android/**`, `crates/zdroid_runtime/**`, `README.md` and the other fork-owned files as `merge=ours`. Don't enable the driver in your git config: with it on, *every* 3-way merge of those files keeps the current branch's version silently. That covers rebases and cherry-picks of this fork's own stacked branches and merges from Dylan's repo, not just Zed merges. (2026-10: a rebase dropped an entire commit this way.) Enable it only for the Zed merge itself:
 
 ```sh
-git -c merge.ours.driver=true merge v1.32.0
+git -c merge.ours.driver=true merge v1.34.0
 ```
 
 If an earlier setup enabled it, run `git config --unset merge.ours.driver`.
@@ -69,6 +69,21 @@ Follow [UPSTREAM_MERGE.md](UPSTREAM_MERGE.md), with these differences:
 - `AGENTS.md` is upstream's file for AI agents. Zed 1.30 replaced `.rules` with it and deleted the `CLAUDE.md` and `GEMINI.md` links; the fork keeps both, pointing at `AGENTS.md`, so every agent reads the one copy. Keep two fork changes in it when the merge touches it:
   - The **Zdroid fork** section at the top, the fork's rules for agents. Edit fork rules there, not in tool-specific files, so every agent reads them.
   - Upstream's README review-banner rule (the line starting `* HARD RULE: When modifying any source files`) stays deleted. It makes agents add a banner to `README.md` that only a human may delete, which suits Zed's own pull requests but means a manual edit on every pull request here.
+- When the root `Cargo.lock` conflicts, take the tag's file and let cargo add the fork's packages to it:
+
+  ```sh
+  git checkout --theirs Cargo.lock
+  cargo metadata --format-version 1 > /dev/null
+  ```
+
+  Cargo then locks the newest release of every package that only the fork uses, and the app's reseeded lockfile (next step) does the same for the ones only the app uses. A Zed sync shouldn't update those as a side effect: 0.23.0's had picked `android-activity` 0.6.2, which changes the activity's native code, and nothing had tested it. These are the packages Zed's lockfile doesn't have, and the app's own:
+
+  ```sh
+  diff <(git show v1.34.0:Cargo.lock | grep '^name = ' | sort -u) <(grep '^name = ' Cargo.lock | sort -u) | grep '^>'
+  diff <(grep '^name = ' Cargo.lock | sort -u) <(grep '^name = ' crates/gpui_android/examples/zed_android/Cargo.lock | sort -u) | grep '^>'
+  ```
+
+  Compare their versions with `zdroid`'s lockfiles (`git diff zdroid -- Cargo.lock`), and where one moved, put its old release back in both lockfiles by hand: the entry's version and checksum, and the dependencies that release names differently. `cargo update --precise` isn't a substitute: it also picks other versions for unrelated packages. `cargo metadata --locked` must pass in both workspaces afterwards. Update such a package in a pull request of its own, tested on the tablet.
 - Reseed the Android app's lockfile from the root one before the `cargo ndk` check. A stale example lock can resolve mismatched versions of crates that upstream bumped together (2026-10: `merman` vs `merman-render`):
 
   ```sh
@@ -76,17 +91,24 @@ Follow [UPSTREAM_MERGE.md](UPSTREAM_MERGE.md), with these differences:
   ```
 
   The check then drops the packages the app doesn't use from that copy. Commit the pruned file: CI builds with `--locked`, which fails if the lockfile still needs changes.
+- Since Zed 1.33, gpui isn't in this tree: Zed depends on [zed-industries/gpui](https://github.com/zed-industries/gpui) at the revision its root `Cargo.toml` pins, and Zdroid builds that revision unchanged. Nothing here patches gpui; what Zdroid needs beyond it lives in `crates/gpui_android`, on gpui's public API ([ahead-of-upstream.md](crates/gpui_android/docs/ahead-of-upstream.md)). Two fork-owned manifests repeat the revision because they can't inherit it: `crates/gpui_android/Cargo.toml` (`gpui_renderer_wgpu`, which Zed's own crates don't depend on) and the app's `Cargo.toml` (`gpui`; the app is a workspace of its own). Set both to the root's new revision before reseeding the lockfile:
+
+  ```sh
+  git grep -n 'zed-industries/gpui", rev' -- Cargo.toml crates/gpui_android
+  ```
+
+  A revision left behind builds a second copy of gpui, and the check fails with type mismatches between the two. Also mirror the root's `[patch.crates-io]` table into the app's `Cargo.toml`, as UPSTREAM_MERGE.md says; the app's own `stacker` entry stays.
 - List the upstream files the fork still changes, and drop any patch the new release made unnecessary, for example because upstream fixed the same bug. Each one can conflict again on the next sync:
 
   ```sh
-  git diff --stat v1.32.0 HEAD -- . ':!crates/gpui_android' ':!crates/zdroid_runtime' ':!.github' ':!*.md' ':!Cargo.lock'
+  git diff --stat v1.34.0 HEAD -- . ':!crates/gpui_android' ':!crates/zdroid_runtime' ':!.github' ':!*.md' ':!Cargo.lock'
   ```
 - The Android app can't link the `zed` crate, which is a binary, so it copies the startup code it needs: its `src/zed.rs` copies `crates/zed/src/zed.rs`, its `src/lib.rs` copies a few functions from `crates/zed/src/main.rs`, and `app_menus` in its `src/menu_bar.rs` copies `crates/zed/src/zed/app_menus.rs`. (`crates/zed/src/zed/migrate.rs` is included as it is.) Its `src/title_bar.rs` also copies `render_remote_project_connection`, and its `src/lib.rs` `apply_title_bar_visibility`, from `crates/title_bar/src/title_bar.rs`, a crate the app doesn't link because it brings calls and LiveKit along. The merge doesn't touch the copies, so port what the release changed in the originals, comparing the previous sync's tag with the new one:
 
   ```sh
-  git diff v1.30.2 v1.32.0 -- crates/zed/src/main.rs crates/zed/src/zed.rs crates/zed/src/zed/app_menus.rs crates/title_bar/src/title_bar.rs
+  git diff v1.32.0 v1.34.0 -- crates/zed/src/main.rs crates/zed/src/zed.rs crates/zed/src/zed/app_menus.rs crates/title_bar/src/title_bar.rs
   ```
-- Go through [crates/gpui_android/docs/ahead-of-upstream.md](crates/gpui_android/docs/ahead-of-upstream.md), the features Zdroid implements ahead of Zed. If the release covers one, take upstream's and delete ours.
+- Go through [crates/gpui_android/docs/ahead-of-upstream.md](crates/gpui_android/docs/ahead-of-upstream.md), the features Zdroid implements ahead of Zed and gpui. If the release covers one, take upstream's and delete ours. The trackpad glide there copies private parts of gpui's touch fling; compare them when gpui's `gestures.rs` changed.
 - Push the sync branch and open a pull request into `zdroid`. The **Zdroid APK** check builds the full APK. It covers the `cargo ndk` gate, Gradle, and the bundled helper binaries.
 - Never `git push --tags`. A local clone carries every Zed `v1.x.y` tag, and those match the release trigger.
 
@@ -122,7 +144,8 @@ Fork-specific changes to keep while resolving:
 - Dylan's engine crates, `crates/zd_engine_core` and `crates/zd_loader`, are unformatted, and their `rustfmt.toml` keeps CI's format check off them. Take his versions as they are, except for two fixes the fork made and sent to him, which his next version may carry in his own form:
   - a guest's `execve` passes its signal mask to the new image as `ZD_SIGMASK`, which `main.rs` applies before the jump (exec'd programs started with every signal blocked);
   - the refusal log reads the call's own `x0`, kept before dispatch (it dereferenced the `-errno` result).
-- `async-task` isn't vendored: the revision Zed pins has his fix.
+- `async-task` isn't vendored: 4.8.0, the release Zed uses since 1.33, has his fix.
+- Until Dylan takes Zed 1.33, his tree carries gpui in `crates/gpui`, `crates/gpui_wgpu` and their sibling crates, which Zed 1.33 deleted. A merge from him that changes one of those files conflicts as modify/delete: keep the file deleted, and carry what he changed into `crates/gpui_android` on gpui's public API, as 0.23.0 did with this fork's own gpui patches.
 
 ## Contributing to Dylan's repo
 
