@@ -36,11 +36,11 @@ A long press in the editor selects the word (the line, in the gutter) and moving
 
 ## (d) Taps carry modifier keys
 
-Taps carry the modifier keys held on a keyboard cover, so Ctrl+tap on a link opens it.
+Taps carry the modifier keys held on a keyboard cover, so Ctrl+tap on a project panel entry marks it, as Ctrl+click does.
 
 - Ours: `TouchFeed::pointer_up` in `crates/gpui_android/src/touch.rs`. A finger that lifts with a modifier held, within the touch slop and before the long press, is sent as a left click with those modifiers, and its touch is cancelled so that gpui's recognizer doesn't tap as well. A touch without modifiers stays gpui's own tap.
 - Builds on: `PlatformInput::MouseDown` and `MouseUp`, and `GestureTuning`'s `touch_slop` and `long_press_duration`, the limits gpui's recognizer taps within.
-- Limits: such a click is always a single click, since the recognizer, which counts double taps, doesn't see it. A tap that stops a glide also clicks when a modifier is held.
+- Limits: such a click is always a single click, since the recognizer, which counts double taps, doesn't see it. A tap that stops a glide also clicks when a modifier is held. Ctrl+tap doesn't open a link or a file path: Zed opens what it found under the pointer before the click, and a finger moves no pointer (BACKLOG.md, "Open from the 0.23.0 checks", has the cause and a fix).
 - Landed upstream when: the recognizer's `Tap` in `gpui:crates/gpui/src/gestures.rs` no longer uses `Modifiers::default()`, or the `RecognizedTouchGesture::Tap` arm of `Window::dispatch_recognized_touch_gesture` in `gpui:crates/gpui/src/window.rs` sets the window's modifiers itself. Then delete the modifier branch in `pointer_up`, `OpenTouch::is_tap` and `TouchFeed::long_press_duration`.
 
 ## (e) Keyboard requests

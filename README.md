@@ -39,7 +39,7 @@ Dylan's 0.4.5 took everything below through Zdroid 0.21.1. The fork keeps mergin
 - The on-screen keyboard behaves like other Android apps': it shows when you tap a text field or open a search box, not when you open a file, and the window's content stays above it. Its toggle is in the status bar.
 - Long press in the terminal opens its context menu, with **Open in Browser** for a selected link.
 - A physical keyboard types what the layout in Android's settings says, including AltGr characters and dead keys, whose accent shows until the next key, and letters a US keyboard doesn't have still work in shortcuts.
-- Ctrl+click, Shift+click and Alt+click work with a mouse or trackpad, Ctrl+tap opens links, and horizontal wheel scrolling works.
+- Ctrl+click, Shift+click and Alt+click work with a mouse or trackpad, a finger tap with one of those keys held counts as that click, and horizontal wheel scrolling works.
 - A mouse and the Book Cover trackpad use Android's own pointer, gestures and settings, so pressing until the pad clicks and sliding drags, as with a mouse: selecting text, or moving tabs and project panel entries.
 - Samsung DeX: clicks and hover land under the pointer in freeform windows. Two-finger trackpad scrolls glide on after the fingers lift, as finger scrolls do.
 
