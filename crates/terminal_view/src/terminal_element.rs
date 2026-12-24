@@ -969,9 +969,7 @@ impl TerminalElement {
         }
         let has_selection = terminal
             .read(cx)
-            .last_content
-            .selection_text
-            .as_ref()
+            .selection_text()
             .is_some_and(|text| !text.is_empty());
         terminal_view.update(cx, |view, cx| {
             view.deploy_long_press_context_menu(position, has_selection, window, cx);

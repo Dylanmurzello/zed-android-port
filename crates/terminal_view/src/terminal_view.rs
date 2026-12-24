@@ -583,9 +583,7 @@ impl TerminalView {
         let selected_url = if cfg!(target_os = "android") {
             self.terminal
                 .read(cx)
-                .last_content
-                .selection_text
-                .as_deref()
+                .selection_text()
                 .map(str::trim)
                 .filter(|text| {
                     (text.starts_with("https://") || text.starts_with("http://"))
