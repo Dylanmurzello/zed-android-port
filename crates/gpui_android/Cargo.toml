@@ -13,7 +13,9 @@ path = "src/gpui_android.rs"
 
 [target.'cfg(target_os = "android")'.dependencies]
 gpui.workspace = true
-gpui_wgpu.workspace = true
+# Zed doesn't use the renderer itself, so the root manifest has no entry to
+# inherit. Keep this revision the same as the root manifest's `gpui`.
+gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e" }
 android-activity = { version = "0.6", features = ["game-activity"] }
 anyhow.workspace = true
 jni = "0.21"
