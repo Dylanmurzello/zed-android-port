@@ -51,7 +51,8 @@ git_hosting_providers = { path = "../../../git_hosting_providers" }
 git_ui_core = { path = "../../../git_ui_core" }
 language_extension = { path = "../../../language_extension" }
 go_to_line = { path = "../../../go_to_line" }
-gpui = { path = "../../../gpui", features = ["stacker"] }
+# Keep this revision the same as the root manifest's `gpui`.
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e", default-features = false, features = ["image", "stacker"] }
 gpui_android = { path = "../../" }
 gpui_tokio = { path = "../../../gpui_tokio" }
 image_viewer = { path = "../../../image_viewer" }
@@ -70,20 +71,18 @@ languages = { path = "../../../languages", features = ["load-grammars"] }
 line_ending_selector = { path = "../../../line_ending_selector" }
 markdown = { path = "../../../markdown" }
 markdown_preview = { path = "../../../markdown_preview" }
+managed_resources = { path = "../../../managed_resources" }
 migrator = { path = "../../../migrator" }
-node_runtime = { path = "../../../node_runtime" }
 onboarding = { path = "../../../onboarding" }
 open_path_prompt = { path = "../../../open_path_prompt" }
 outline = { path = "../../../outline" }
 outline_panel = { path = "../../../outline_panel" }
 log = "0.4"
-parking_lot = "0.12.1"
 notifications = { path = "../../../notifications" }
 paths = { path = "../../../paths" }
 picker = { path = "../../../picker" }
 platform_title_bar = { path = "../../../platform_title_bar" }
 project = { path = "../../../project" }
-prompt_store = { path = "../../../prompt_store" }
 project_panel = { path = "../../../project_panel" }
 project_bookmarks = { path = "../../../project_bookmarks" }
 project_symbols = { path = "../../../project_symbols" }
@@ -105,10 +104,8 @@ terminal_view = { path = "../../../terminal_view" }
 theme_selector = { path = "../../../theme_selector" }
 toolchain_selector = { path = "../../../toolchain_selector" }
 which_key = { path = "../../../which_key" }
-shellexpand = "3.1"
 url = "2.2"
 util = { path = "../../../util" }
-watch = { path = "../../../watch" }
 web_search = { path = "../../../web_search" }
 workspace = { path = "../../../workspace" }
 zd_engine_core = { path = "../../../zd_engine_core" }
@@ -145,14 +142,11 @@ auto_update = { path = "../../../auto_update" }
 # to stay API-compatible. Keep this table in sync with the root Cargo.toml
 # on every upstream merge (UPSTREAM_MERGE.md step).
 [patch.crates-io]
-cpal = { git = "https://github.com/RustAudio/cpal", rev = "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7" }
 # Unify `tree_sitter_language::LanguageFn` between crates.io grammar crates and
 # the git tree-sitter above; two instances of the crate would make grammar
 # constants type-incompatible with `tree_sitter::Language`.
-tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "cf5d3a63f9fa069fc32b9a73dc28830e427d5ee0" }
-async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
-# Keep the waker identity fix until it is released: https://github.com/smol-rs/async-task/pull/108
-async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
+tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "80e2aa24464f4388d5436f9f13cd02bb46f0ff9c" }
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "38a7dba2fd347920788adf3d7b69e87b393af757" }
 windows-capture = { git = "https://github.com/zed-industries/windows-capture.git", rev = "f0d6c1b6691db75461b732f6d5ff56eed002eeb9" }
 calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
 livekit = { git = "https://github.com/zed-industries/livekit-rust-sdks", rev = "fbda05eb278b4a7c5be8fc9b2a92e9b62e732236" }
@@ -170,18 +164,6 @@ crash-context = { git = "https://github.com/rust-minidump/minidump-writer", rev 
 # every guarded call; see
 # crates/gpui_android/docs/workarounds/stacker-android-stack-limit.md.
 stacker = { git = "https://github.com/ilkersigirci/stacker", rev = "81eb8f789c55a9330e5b3c9f737f63e684c2f00f" }
-
-# corgi runs build.rs/proc-macros in a sandbox with no write access outside the
-# action's own OUT_DIR. Upstream `scratch` bakes its build-time OUT_DIR in via
-# `env!` and hands every crate one shared directory, which the sandbox can't
-# grant and a content-addressed build can't share. This patch reads OUT_DIR at
-# runtime, so each build script gets a private, writable dir in its own entry —
-# where cxx-build writes its shared cxxbridge headers. Kept local rather than a
-# cxx git fork so Windows cargo builds are unaffected (a git checkout of cxx
-# needs symlink support that Windows CI lacks). webrtc-sys is self-contained, so
-# per-crate scratch dirs are sufficient. Upstream issue:
-# https://github.com/dtolnay/cxx/issues/1752
-scratch = { path = "../../../../tooling/corgi/patches/scratch" }
 
 # Debug builds embed unwind/DWARF tables that overflow llvm-strip's ELF
 # parser at our binary size (2GB+). Drop debug info on Android — backtraces
@@ -206,10 +188,11 @@ codegen-units = 1
 # Like Zed's release bundles (`.cargo/bundle-config.toml`), build Zed's crates
 # for size and keep third-party crates and the hot Zed crates at full speed.
 # Zed's crates are path dependencies here, not workspace members, so they're
-# listed by name. Left out, as upstream: editor, gpui and its platform crates
-# (plus gpui_android), language, multi_buffer, project, rope, scheduler,
-# sum_tree and text. A crate missing from the list builds at full speed. List
-# the Zed crates with:
+# listed by name. Left out, as upstream: editor, language, multi_buffer,
+# project, rope and text, and with them gpui_android. gpui's own crates come
+# from its repository, so they are third-party crates here as in upstream's
+# bundles. A crate missing from the list builds at full speed. List the Zed
+# crates with:
 #   cargo metadata --format-version 1 --filter-platform aarch64-linux-android \
 #     | jq -r '.packages[] | select(.source == null) | .name'
 [profile.release.package]
@@ -257,7 +240,6 @@ debug_adapter_extension = { opt-level = "z" }
 debugger_tools = { opt-level = "z" }
 debugger_ui = { opt-level = "z" }
 deepseek = { opt-level = "z" }
-derive_refineable = { opt-level = "z" }
 dev_container = { opt-level = "z" }
 diagnostics = { opt-level = "z" }
 edit_prediction = { opt-level = "z" }
@@ -287,11 +269,9 @@ git_ui_core = { opt-level = "z" }
 github_releases = { opt-level = "z" }
 go_to_line = { opt-level = "z" }
 google_ai = { opt-level = "z" }
-gpui_macros = { opt-level = "z" }
 gpui_tokio = { opt-level = "z" }
 grammars = { opt-level = "z" }
 html_to_markdown = { opt-level = "z" }
-http_client = { opt-level = "z" }
 http_client_tls = { opt-level = "z" }
 http_proxy = { opt-level = "z" }
 icons = { opt-level = "z" }
@@ -317,6 +297,7 @@ lmstudio = { opt-level = "z" }
 lsp = { opt-level = "z" }
 lsp_command_selector = { opt-level = "z" }
 lsp_locations = { opt-level = "z" }
+managed_resources = { opt-level = "z" }
 markdown = { opt-level = "z" }
 markdown_preview = { opt-level = "z" }
 menu = { opt-level = "z" }
@@ -349,7 +330,6 @@ prompt_store = { opt-level = "z" }
 proto = { opt-level = "z" }
 proxy_handshake = { opt-level = "z" }
 recent_projects = { opt-level = "z" }
-refineable = { opt-level = "z" }
 release_channel = { opt-level = "z" }
 remote = { opt-level = "z" }
 remote_connection = { opt-level = "z" }

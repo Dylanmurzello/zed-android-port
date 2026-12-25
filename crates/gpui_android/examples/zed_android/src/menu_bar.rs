@@ -4,8 +4,8 @@
 //! copy of `crates/zed/src/zed/app_menus.rs` to diff at each Zed sync.
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, IntoElement, Menu, MenuItem, OsAction, OwnedMenuItem,
-    Render, SharedString, WeakEntity, Window, actions,
+    App, Context, FocusHandle, Focusable, IntoElement, Menu, MenuItem, OsAction, Render,
+    SharedString, WeakEntity, Window, actions,
 };
 use project::DisableAiSettings;
 use settings::Settings as _;
@@ -71,7 +71,7 @@ impl Render for MenuBar {
             let workspace = self.workspace.clone();
             PopoverMenu::new(("zed-android-menubar", index))
                 .menu(move |window, cx| {
-                    let menu = app_menus(cx).into_iter().nth(index)?.owned();
+                    let menu = app_menus(cx).into_iter().nth(index)?;
                     // Actions go to the element focused when the menu opens,
                     // as in Zed's `ApplicationMenu`, since the menu itself
                     // has focus when they fire. Sending them to the active
@@ -118,13 +118,13 @@ impl Render for MenuBar {
 
 fn add_items(
     mut menu: ContextMenu,
-    items: Vec<OwnedMenuItem>,
+    items: Vec<MenuItem>,
     focus: Option<FocusHandle>,
 ) -> ContextMenu {
     for item in items {
         menu = match item {
-            OwnedMenuItem::Separator => menu.separator(),
-            OwnedMenuItem::Action { name, action, .. } => {
+            MenuItem::Separator => menu.separator(),
+            MenuItem::Action { name, action, .. } => {
                 let dispatch_via = focus.clone();
                 let handler_action = action.boxed_clone();
                 menu.entry(name, Some(action), move |window, cx| match &dispatch_via {
@@ -139,13 +139,13 @@ fn add_items(
                     None => window.dispatch_action(handler_action.boxed_clone(), cx),
                 })
             }
-            OwnedMenuItem::Submenu(submenu) => {
+            MenuItem::Submenu(submenu) => {
                 let focus = focus.clone();
                 menu.submenu(submenu.name.clone(), move |sub_menu, _window, _cx| {
                     add_items(sub_menu, submenu.items.clone(), focus.clone())
                 })
             }
-            OwnedMenuItem::SystemMenu(_) => menu,
+            MenuItem::SystemMenu(_) => menu,
         };
     }
     menu

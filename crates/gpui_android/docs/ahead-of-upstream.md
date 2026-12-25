@@ -2,7 +2,13 @@
 
 Zdroid implements these because upstream Zed doesn't yet; at each Zed sync, check whether upstream now covers one, and if so take upstream's and delete ours.
 
-Every behavior change outside `crates/gpui_android` and the app is gated with `cfg(target_os = "android")`, including the touch hit zones that read `Window::last_input_was_touch` (gpui_ios and gpui_web emit touch input too). What stays ungated is additions other platforms never call: `Panel::snap_size`, `App::active_drag_value`, `CosmicTextSystem::load_fonts_dir`, `AndroidBasicsSections`, `Workspace::drag_dock_edge`. Items (a) to (d) build on gpui's touch gesture recognizer (`crates/gpui/src/gestures.rs`), which gets all finger input.
+Every behavior change outside `crates/gpui_android` and the app is gated with `cfg(target_os = "android")`, including the touch hit zones that read `Window::last_input_was_touch` (gpui_ios and gpui_web emit touch input too). What stays ungated is additions other platforms never call: `Panel::snap_size`, `AndroidBasicsSections`, `Workspace::drag_dock_edge`. Items (a) to (d) build on gpui's touch gesture recognizer (`gestures.rs`), which gets all finger input.
+
+Since Zed 1.33, gpui is its own repository, [zed-industries/gpui](https://github.com/zed-industries/gpui), and Zdroid builds the revision Zed pins without changes. So nothing here patches gpui: an item gpui doesn't have lives in `crates/gpui_android` or behind a gate in a Zed crate, built on gpui's public API. One that isn't built that way is left out until it is, or until upstream has it ((h)). Paths below that start with `gpui:` are in that repository. Cargo keeps the pinned revision under `~/.cargo/git/checkouts/gpui-*/`, in a folder named after the first seven characters of the `rev` in the root `Cargo.toml`:
+
+```sh
+GPUI=$(ls -d ~/.cargo/git/checkouts/gpui-*/"$(grep -m1 -o 'zed-industries/gpui", rev = "[0-9a-f]*' Cargo.toml | grep -o '[0-9a-f]*$' | cut -c1-7)")
+```
 
 ## (a) Two-finger tap and two-finger pan
 
@@ -10,7 +16,7 @@ A two-finger tap becomes a secondary click when the fingers lift, and a two-fing
 
 - Ours: `crates/gpui_android/src/touch.rs`, `TouchFeed` (`pointer_down`, `pointer_up`, `start_two_finger_pan`, `TwoFingerGesture`). Writeup: [two-finger-rightclick.md](workarounds/two-finger-rightclick.md).
 - Builds on: `PlatformInput::Touch` and gpui's `TouchGestureRecognizer`, which follows one touch at a time.
-- Landed upstream when: `crates/gpui/src/gestures.rs` recognizes more than one touch (its "additional touches are ignored" note is gone, or a two-finger or secondary-tap gesture appears).
+- Landed upstream when: `gpui:crates/gpui/src/gestures.rs` recognizes more than one touch (its "additional touches are ignored" note is gone, or a two-finger or secondary-tap gesture appears).
 
 ## (b) Touch-drag claims
 
@@ -30,18 +36,19 @@ A long press in the editor selects the word (the line, in the gutter) and moving
 
 ## (d) Taps carry modifier keys
 
-Taps carry the modifier keys held on a keyboard cover, so Ctrl+tap on a link opens it.
+Taps carry the modifier keys held on a keyboard cover, so Ctrl+tap on a project panel entry marks it, as Ctrl+click does.
 
-- Ours: the `cfg(target_os = "android")` block in the `RecognizedTouchGesture::Tap` arm of `Window::dispatch_recognized_touch_gesture`, `crates/gpui/src/window.rs`.
-- Builds on: gpui's recognizer, which builds taps with `Modifiers::default()`.
-- Landed upstream when: the recognizer's `Tap` in `crates/gpui/src/gestures.rs` no longer uses `Modifiers::default()`, or that arm in `window.rs` sets the window's modifiers itself.
+- Ours: `TouchFeed::pointer_up` in `crates/gpui_android/src/touch.rs`. A finger that lifts with a modifier held, within the touch slop and before the long press, is sent as a left click with those modifiers, and its touch is cancelled so that gpui's recognizer doesn't tap as well. A touch without modifiers stays gpui's own tap.
+- Builds on: `PlatformInput::MouseDown` and `MouseUp`, and `GestureTuning`'s `touch_slop` and `long_press_duration`, the limits gpui's recognizer taps within.
+- Limits: such a click is always a single click, since the recognizer, which counts double taps, doesn't see it. A tap that stops a glide also clicks when a modifier is held. Ctrl+tap doesn't open a link or a file path: Zed opens what it found under the pointer before the click, and a finger moves no pointer (BACKLOG.md, "Open from the 0.23.0 checks", has the cause and a fix).
+- Landed upstream when: the recognizer's `Tap` in `gpui:crates/gpui/src/gestures.rs` no longer uses `Modifiers::default()`, or the `RecognizedTouchGesture::Tap` arm of `Window::dispatch_recognized_touch_gesture` in `gpui:crates/gpui/src/window.rs` sets the window's modifiers itself. Then delete the modifier branch in `pointer_up`, `OpenTouch::is_tap` and `TouchFeed::long_press_duration`.
 
 ## (e) Keyboard requests
 
 The on-screen keyboard shows when the user clicks or taps a text field, including after the user hid it, and when a single-line editor (a picker, a search bar) gains focus. Focus moving any other way doesn't show it, as on Android.
 
 - Ours: the left mouse down in `crates/editor/src/element/mouse.rs` (`paint_mouse_listeners`) and `crates/terminal_view/src/terminal_element.rs` (`register_mouse_listeners`), and `Editor::handle_focus` with `handle_blur` in `crates/editor/src/editor.rs` for single-line editors. On the platform side, `AndroidWindow::request_soft_keyboard` in `crates/gpui_android/src/window.rs`, and `reconcile_ime_for_window` in `crates/gpui_android/src/platform.rs`, which only hides the keyboard when focus leaves a text field.
-- Builds on: `Window::request_virtual_keyboard`, as `EntityInputHandler`'s docs in `crates/gpui/src/input.rs` ask of text fields.
+- Builds on: `Window::request_virtual_keyboard`, as `EntityInputHandler`'s docs in `gpui:crates/gpui/src/input.rs` ask of text fields.
 - Landed upstream when: `grep -rn request_virtual_keyboard crates/editor crates/terminal_view` finds ungated calls.
 
 ## (f) Tabs always show their close button
@@ -56,22 +63,25 @@ Zed shows a tab's close button on hover, which a finger can't do, so the app's d
 
 A two-finger scroll on a trackpad keeps gliding after the fingers lift, with the velocity estimate and fling curve of touch pans, and a finger landing on the pad stops it. Android leaves that glide to the app, as UIKit does on iPadOS.
 
-- Ours: `PointerFling` in `crates/gpui/src/gestures.rs`, fed by `TrackpadScroll` in `crates/gpui_android/src/events/mouse.rs` and advanced once per vsync by `advance_trackpad_glide` in `crates/gpui_android/src/platform.rs`.
-- Builds on: gpui's private `VelocityTracker`, `Momentum` and `ScrollPhysics::fling_distance`, the pieces its touch recognizer flings with.
-- Landed upstream when: gpui synthesizes momentum for `ScrollSource::Pointer` scrolls. Upstream's iOS trackpad scrolling (#65805) says its scrolls stop when the fingers lift; check `crates/gpui_ios` and `crates/gpui/src/window.rs` for pointer momentum.
+- Ours: `PointerFling` in `crates/gpui_android/src/events/fling.rs`, fed by `TrackpadScroll` in `crates/gpui_android/src/events/mouse.rs` and advanced once per vsync by `advance_trackpad_glide` in `crates/gpui_android/src/platform.rs`.
+- Builds on: `ScrollPhysics` and `GestureTuning`, which are public. The velocity estimate and the fling curve aren't: `fling.rs` carries copies of `VelocityTracker`, `ScrollPhysics::fling_duration`, `ScrollPhysics::fling_distance` and `friction_spline` from `gpui:crates/gpui/src/gestures.rs`. When a sync changes that file, compare them (`git -C "$GPUI" log -p <old rev>..<new rev> -- crates/gpui/src/gestures.rs`) and carry over what changed, so that the glide keeps matching a touch fling.
+- Landed upstream when: gpui synthesizes momentum for `ScrollSource::Pointer` scrolls. Upstream's iOS trackpad scrolling (zed-industries/zed#65805) says its scrolls stop when the fingers lift; check `gpui:crates/gpui_platform_ios` and `gpui:crates/gpui/src/window.rs` for pointer momentum. Then delete `fling.rs`.
 
-## (h) Long press drags
+## (h) Long press drags (not in Zdroid since 0.23.0)
 
-A long press on an element gpui can drag, such as a tab or a project panel entry, acts as a held left button, so the finger moves it with gpui's own drag and drop. Such an element no longer shows its tooltip on a long press, which gpui otherwise does, since both would claim the gesture.
+Until 0.22.1, a long press on an element gpui can drag, such as a tab or a project panel entry, acted as a held left button, so the finger moved it with gpui's own drag and drop. A finger can't start those drags now; a mouse or trackpad drags them as before, and a long press on such an element shows its tooltip again, as gpui does.
 
-- Ours: `Window::begin_long_press_drag` and `Window::dispatch_long_press_drag` in `crates/gpui/src/window.rs`, and the `LongPressEvent` listener by the drag source in `Interactivity::paint_mouse_listeners`, `crates/gpui/src/elements/div.rs`.
-- Builds on: `LongPressEvent` and gpui's `on_drag`, `on_drag_move` and `on_drop`, which follow mouse events.
-- Landed upstream when: `grep -rn "LongPressEvent\|TouchDragEvent" crates/gpui/src/elements/div.rs` finds a listener that starts a drag, or `on_drag` gains a touch source.
+- Ours: nothing. The feature was a patch inside gpui (`Window::begin_long_press_drag` and `dispatch_long_press_drag` in `window.rs`, and a `LongPressEvent` listener by the drag source in `Interactivity::paint_mouse_listeners`, `elements/div.rs`), last in the tree at Zdroid 0.22.1 (`git show v0.22.1:crates/gpui/src/window.rs`).
+- Why gpui_android can't do it alone: only gpui's `on_drag` listener starts a drag, and it follows mouse events. The platform layer can send those for a finger, as it does for a tap with a modifier key held (`TouchFeed::pointer_up`), but it can't tell which elements are drag sources, and a long press anywhere else has to stay what it is: a selection in the editor and the terminal, a tooltip, the start of a scroll.
+- A way back without a gpui fork (not built): a listener beside each `on_drag` in Zed's files, gated to Android as `touch_resize_listener` in `crates/workspace/src/dock.rs` is, sees a long press start over its element and tells the platform layer, which sends the rest of that touch as a held left button. gpui's own drag and drop then runs as it does for a mouse. It costs an edit in two Zed files the fork doesn't change today, `crates/workspace/src/pane.rs` for tabs and `crates/project_panel/src/project_panel.rs` for entries, to carry at every Zed sync, and a round on the tablet. BACKLOG.md, "Upstream follow-ups", has the entry.
+- The other way back, a fork of gpui that carries the old patch, would be wired in through a `[patch."https://github.com/zed-industries/gpui"]` table in the app's `Cargo.toml` (as its `stacker` patch is for crates.io) and rebased onto the new revision at every sync. Zdroid's owner decided against keeping one (2026-12-24).
+- Landed upstream when: `grep -rn "LongPressEvent\|TouchDragEvent" "$GPUI"/crates/gpui/src/elements` finds a listener that starts a drag (at the revision Zed v1.34.0 pins, and on gpui's `main` on 2026-12-24, it finds only the tooltip's, in `interactivity/tooltip.rs`), or `on_drag` gains a touch source. Then remove the entry from `.github/release/caveats.md`.
 
 ## Upstream APIs Zdroid doesn't use yet
 
 Upstream gpui has these, but nothing in Zed drives them yet, so Zdroid keeps its own behavior. At each Zed sync, run the grep; once it finds something, adopt the API.
 
+- `TouchEvent::timestamp`: the time the platform sampled a touch, which the recognizer's velocity estimate uses in place of the dispatch time. With it, the batched samples of a `MotionEvent` (`getHistoricalX`, `getHistoricalEventTime`) could be replayed for a steadier fling. `TouchFeed` sends `None`, so gpui uses the dispatch time as before; gpui wants it on every event of a touch or on none. Adopt once flings feel uneven enough to matter, in `touch_input` in `crates/gpui_android/src/touch.rs`.
 - `PlatformWindow::set_text_input_configuration`: gpui forwards each text field's `TextInputConfiguration` (autocorrect, autocapitalization, suggestions, the enter key's action), but Zed's editor doesn't supply one, so every field gets gpui's default of no autocorrect and no suggestions. Zdroid keeps choosing the `EditorInfo` per field kind (terminal or code editor) in `ImeHostView.onCreateInputConnection`. Adopt when `grep -rn "fn text_input_configuration" crates/editor` finds an implementation.
-- `PlatformWindow::set_back_handler` and `set_back_enabled`: gpui's hooks for the Android back button and back gesture. Nothing in Zed calls them. Adopt when `grep -rn "set_back_handler\|set_back_enabled" crates --include='*.rs' | grep -v "^crates/gpui"` finds a caller.
+- `PlatformWindow::set_back_handler` and `set_back_enabled`: gpui's hooks for the Android back button and back gesture. Nothing in Zed calls them. Adopt when `grep -rn "set_back_handler\|set_back_enabled" crates --include='*.rs' | grep -v "^crates/gpui_android"` finds a caller.
 - The `ime` part of `PlatformWindow::insets`: `AndroidWindow` reports it as zero, consumed the way `adjustResize` consumes it, because Zdroid shrinks the layout area above the keyboard itself (`AndroidWindowState::layout_bounds` in `crates/gpui_android/src/window.rs`). If Zed's workspace ever lays out with `Window::fully_visible_bounds` or `Window::insets` (`grep -rn "fully_visible_bounds\|\.insets()" crates/workspace crates/zed`), report the real `ime` inset and stop shrinking.

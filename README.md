@@ -29,17 +29,17 @@ Dylan's 0.4.5 took everything below through Zdroid 0.21.1. The fork keeps mergin
 **AI**
 
 - The Agent Panel runs ACP agents such as Claude Code and Codex, locally in the Ubuntu runtime and on SSH remotes, and Google Antigravity on SSH remotes. Keep and Reject buttons review their edits.
-- Zed's own agent and inline assistant work with your API keys: hosted providers such as Anthropic, OpenAI, Google and OpenRouter, and OpenAI-compatible endpoints ([details](#ai)).
+- Zed's own agent works with your API keys: hosted providers such as Anthropic, OpenAI, Google and OpenRouter, and OpenAI-compatible endpoints ([details](#ai)).
 - The screen stays on while an agent works.
 - Images you copy in another app paste into the agent's message box with Ctrl+V, or Ctrl+Shift+V in vim's insert mode. Vim's `p` can't paste images.
 
 **Touch, keyboard and pointer**
 
-- Zed's touch gestures: momentum scrolling, double-tap to select a word, and two-finger swipes that scroll. A finger also drags pane splitters and dock edges, and a long press followed by a drag moves tabs and project panel entries. Tabs always show their close button.
+- Zed's touch gestures: momentum scrolling, double-tap to select a word, and two-finger swipes that scroll. A finger also drags pane splitters and dock edges. Tabs always show their close button.
 - The on-screen keyboard behaves like other Android apps': it shows when you tap a text field or open a search box, not when you open a file, and the window's content stays above it. Its toggle is in the status bar.
 - Long press in the terminal opens its context menu, with **Open in Browser** for a selected link.
 - A physical keyboard types what the layout in Android's settings says, including AltGr characters and dead keys, whose accent shows until the next key, and letters a US keyboard doesn't have still work in shortcuts.
-- Ctrl+click, Shift+click and Alt+click work with a mouse or trackpad, Ctrl+tap opens links, and horizontal wheel scrolling works.
+- Ctrl+click, Shift+click and Alt+click work with a mouse or trackpad, a finger tap with one of those keys held counts as that click, and horizontal wheel scrolling works.
 - A mouse and the Book Cover trackpad use Android's own pointer, gestures and settings, so pressing until the pad clicks and sliding drags, as with a mouse: selecting text, or moving tabs and project panel entries.
 - Samsung DeX: clicks and hover land under the pointer in freeform windows. Two-finger trackpad scrolls glide on after the fingers lift, as finger scrolls do.
 
@@ -174,7 +174,6 @@ Each surface toggles in **Settings → Android** (or on the first-run onboarding
 - **Two-finger tap** for right-click
 - **Long-press** to select a word
 - **Long-press and drag** to extend the selection
-- **Long-press and drag** on a tab or a project panel entry moves it
 - **Scrollbar tap and drag** snaps the thumb to your finger and follows
 
 ### Hardware mouse / trackpad
@@ -239,7 +238,7 @@ Not in the engine: SysV IPC (PostgreSQL), 32-bit guests, mount or user namespace
 <a id="ai"></a>
 ## <img src="https://api.iconify.design/lucide/bot.svg?color=%23999999&height=22" valign="middle" /> &nbsp;AI with your own API keys
 
-Besides ACP agents, Zed's own agent and inline assistant work with your API keys, no Zed account needed. Zdroid keeps the API providers Zed supports (Anthropic, OpenAI, Google, OpenRouter and the rest) and OpenAI-compatible endpoints such as a LiteLLM or vLLM gateway. It leaves out Zed-hosted models and web search, Zed sign-in, and the local model servers (Ollama, LM Studio, llama.cpp). ACP agents on an SSH remote keep their own authentication on the remote machine.
+Besides ACP agents, Zed's own agent works with your API keys, no Zed account needed. Zdroid keeps the API providers Zed supports (Anthropic, OpenAI, Google, OpenRouter and the rest) and OpenAI-compatible endpoints such as a LiteLLM or vLLM gateway. It leaves out Zed-hosted models and web search, Zed sign-in, and the local model servers (Ollama, LM Studio, llama.cpp). ACP agents on an SSH remote keep their own authentication on the remote machine.
 
 To add an OpenAI-compatible endpoint, open **Settings → AI → LLM Providers → Add Provider**, choose **OpenAI**, and enter the URL, API key and model name. Agent tools need a model with tool-call support. Keys are stored in Android Keystore. The same endpoint in `settings.json` (enter the key in LLM Providers):
 

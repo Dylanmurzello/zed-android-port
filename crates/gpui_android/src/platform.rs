@@ -1,5 +1,7 @@
 use std::{
+    borrow::Cow,
     cell::{Cell, OnceCell, RefCell},
+    collections::HashSet,
     ffi::{OsString, c_void},
     path::{Path, PathBuf},
     rc::Rc,
@@ -12,15 +14,14 @@ use android_activity::{AndroidApp, AndroidAppWaker};
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, Bounds,
-    ClipboardItem, CursorStyle, DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Keymap,
-    Menu, MenuItem, OperatingSystem, PathPromptOptions, Pixels, Platform, PlatformDisplay,
-    PlatformGestures, PlatformInfo, PlatformInput, PlatformKeyboardLayout, PlatformKeyboardMapper,
-    PlatformTarget, PlatformTextSystem, PlatformWindow, PowerMode, PriorityQueueReceiver,
-    RunnableVariant, ScrollPhysics, Task, ThermalState, TouchPhase, WindowAppearance, WindowParams,
-    px,
+    Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, Bounds, ClipboardItem, CursorStyle,
+    ForegroundExecutor, GestureTuning, Keymap, MenuItem, OperatingSystem, PathPromptOptions,
+    Pixels, Platform, PlatformDisplay, PlatformGestures, PlatformInfo, PlatformInput,
+    PlatformKeyboardLayout, PlatformTarget, PlatformTextSystem, PlatformWindow, PowerMode,
+    PriorityQueueReceiver, RunnableVariant, ScrollPhysics, Task, ThermalState, TouchPhase,
+    WindowAppearance, WindowParams, px,
 };
-use gpui_wgpu::GpuContext;
+use gpui_renderer_wgpu::GpuContext;
 use ndk::configuration::UiModeNight;
 
 use crate::dispatcher::AndroidDispatcher;
@@ -206,7 +207,6 @@ pub(crate) struct PlatformHandlers {
 }
 
 pub(crate) struct AndroidCommon {
-    pub(crate) background_executor: BackgroundExecutor,
     pub(crate) foreground_executor: ForegroundExecutor,
     pub(crate) text_system: Arc<dyn PlatformTextSystem>,
     pub(crate) appearance: WindowAppearance,
@@ -272,32 +272,32 @@ impl AndroidCommon {
         // fontdb's system font discovery has no Android case, so Android's
         // fonts are added here. Zed's bundled fonts cover Latin only;
         // symbols such as `❯`, other scripts and emoji come from Android's.
-        let cosmic = gpui_wgpu::CosmicTextSystem::new_without_system_fonts("Lilex");
-        load_system_fonts(&cosmic);
+        let text_system: Arc<dyn PlatformTextSystem> =
+            Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Lilex"));
+        load_system_fonts(text_system.as_ref());
         // The folders fontconfig reads on desktop Linux, where desktop Zed
         // finds the user's fonts: the home folder's, and the runtime's for
         // fonts installed with apt. The terminal is drawn here, so a font
         // installed in the runtime only reaches it this way.
         let runtime = zdroid_runtime::Runtime::new(&zdroid_runtime::data_path());
         let rootfs = runtime.rootfs_dir();
-        let started = std::time::Instant::now();
-        for dir in [
+        let started = Instant::now();
+        let mut files = Vec::new();
+        let mut seen = HashSet::new();
+        for directory in [
             runtime.guest_home().join(".local/share/fonts"),
             rootfs.join("usr/share/fonts"),
             rootfs.join("usr/local/share/fonts"),
         ] {
-            if dir.is_dir() {
-                cosmic.load_fonts_dir(&dir);
-            }
+            font_files_in(&directory, &mut seen, &mut files);
         }
+        let loaded = add_font_files(text_system.as_ref(), &files);
         log::info!(
-            "fonts: loaded the home folder's and the runtime's fonts in {:?}",
+            "fonts: loaded {loaded} font files of the home folder and the runtime in {:?}",
             started.elapsed()
         );
-        let text_system: Arc<dyn PlatformTextSystem> = Arc::new(cosmic);
 
         Self {
-            background_executor: BackgroundExecutor::new(dispatcher.clone()),
             foreground_executor: ForegroundExecutor::new(dispatcher),
             text_system,
             appearance: appearance_from_config(android_app),
@@ -339,25 +339,35 @@ fn appearance_from_config(android_app: &AndroidApp) -> WindowAppearance {
 /// as it does in other apps. Fonts whose color glyphs gpui can't draw are
 /// left out; see
 /// `crates/gpui_android/docs/workarounds/colrv1-emoji.md`.
-fn load_system_fonts(text_system: &gpui_wgpu::CosmicTextSystem) {
+fn load_system_fonts(text_system: &dyn PlatformTextSystem) {
     let started = Instant::now();
     // Android lists a file once for each family, weight and collection
     // index it serves.
-    let mut fonts: Vec<(PathBuf, usize)> = Vec::new();
+    let mut files: Vec<(PathBuf, usize)> = Vec::new();
     for font in ndk::font::SystemFontIterator::new().into_iter().flatten() {
-        if !fonts.iter().any(|(path, _)| path == font.path()) {
-            fonts.push((font.path().to_path_buf(), font.collection_index()));
+        if !files.iter().any(|(path, _)| path == font.path()) {
+            files.push((font.path().to_path_buf(), font.collection_index()));
         }
     }
-    if fonts.is_empty() {
+    if files.is_empty() {
         log::warn!("fonts: Android listed no system fonts, loading /system/fonts instead");
-        text_system.load_fonts_dir("/system/fonts");
+        let mut files = Vec::new();
+        font_files_in(Path::new("/system/fonts"), &mut HashSet::new(), &mut files);
+        add_font_files(text_system, &files);
         return;
     }
 
+    let mut fonts = Vec::new();
     let mut skipped = Vec::new();
-    for (path, collection_index) in &fonts {
-        match has_only_colr_version_1_color(path, *collection_index) {
+    for (path, collection_index) in &files {
+        let font = match map_font_file(path) {
+            Ok(font) => font,
+            Err(error) => {
+                log::warn!("fonts: couldn't load {}: {error}", path.display());
+                continue;
+            }
+        };
+        match has_only_colr_version_1_color(&font, *collection_index) {
             Ok(true) => {
                 skipped.push(path.display());
                 continue;
@@ -365,28 +375,98 @@ fn load_system_fonts(text_system: &gpui_wgpu::CosmicTextSystem) {
             Ok(false) => {}
             Err(error) => log::warn!("fonts: couldn't read {}'s tables: {error}", path.display()),
         }
-        if let Err(error) = text_system.load_font_file(path) {
-            log::warn!("fonts: couldn't load {}: {error}", path.display());
-        }
+        fonts.push(font);
     }
+    let loaded = fonts.len();
+    add_mapped_fonts(text_system, fonts);
     log::info!(
-        "fonts: loaded {} of Android's {} font files in {:?}, leaving out {skipped:?}",
-        fonts.len() - skipped.len(),
-        fonts.len(),
+        "fonts: loaded {loaded} of Android's {} font files in {:?}, leaving out {skipped:?}",
+        files.len(),
         started.elapsed()
     );
+}
+
+/// Adds the `ttf`, `otf`, `ttc` and `otc` files under `directory` to `files`,
+/// through subfolders and symlinks as fontconfig searches a font folder.
+/// `seen` holds the resolved paths visited so far, so that a symlink loop
+/// ends and a file linked twice is listed once.
+fn font_files_in(directory: &Path, seen: &mut HashSet<PathBuf>, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(path) = entry.path().canonicalize() else {
+            continue;
+        };
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        if path.is_dir() {
+            font_files_in(&path, seen, files);
+        } else if path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                ["ttf", "otf", "ttc", "otc"]
+                    .iter()
+                    .any(|font_extension| extension.eq_ignore_ascii_case(font_extension))
+            })
+        {
+            files.push(path);
+        }
+    }
+}
+
+/// Gives the text system the font files it can map, and returns how many.
+fn add_font_files(text_system: &dyn PlatformTextSystem, files: &[PathBuf]) -> usize {
+    let mut fonts = Vec::new();
+    for path in files {
+        match map_font_file(path) {
+            Ok(font) => fonts.push(font),
+            Err(error) => log::warn!("fonts: couldn't load {}: {error}", path.display()),
+        }
+    }
+    let loaded = fonts.len();
+    add_mapped_fonts(text_system, fonts);
+    loaded
+}
+
+/// Maps a font file rather than reading it: a font then costs memory only
+/// for the pages the text system reads, and Android's fonts alone are
+/// hundreds of megabytes.
+fn map_font_file(path: &Path) -> std::io::Result<memmap2::Mmap> {
+    let file = std::fs::File::open(path)?;
+    // SAFETY: the mapping is only read. Android's font files are read-only.
+    // A font of the home folder or the runtime changes when a package manager
+    // or the user installs another version, which replaces the file and
+    // leaves the mapped one whole; fontdb maps the fonts desktop Zed draws
+    // with on the same terms.
+    unsafe { memmap2::Mmap::map(&file) }
+}
+
+/// Gives the text system mapped fonts in the order it falls back through
+/// them. `PlatformTextSystem::add_fonts` takes `'static` data and the text
+/// system keeps its fonts for as long as the app runs, so the mappings are
+/// leaked.
+fn add_mapped_fonts(text_system: &dyn PlatformTextSystem, fonts: Vec<memmap2::Mmap>) {
+    let fonts = fonts
+        .into_iter()
+        .map(|font| {
+            let font: &'static memmap2::Mmap = Box::leak(Box::new(font));
+            Cow::Borrowed(&font[..])
+        })
+        .collect();
+    if let Err(error) = text_system.add_fonts(fonts) {
+        log::warn!("fonts: the text system couldn't add fonts: {error:#}");
+    }
 }
 
 /// Whether a font's color glyphs are all COLR version 1 paints, which swash,
 /// gpui's rasterizer, doesn't draw: it reads COLR version 0 layers and CBDT
 /// and sbix bitmaps. Android 13 and later ship Noto Color Emoji this way, and
 /// the outlines under its emoji are empty, so each one drew as a blank cell.
-fn has_only_colr_version_1_color(path: &Path, collection_index: usize) -> Result<bool> {
-    let file = std::fs::File::open(path)?;
-    // SAFETY: Android's font files are read-only, so the mapping can't change
-    // while it's read. Mapping reads only the pages the table lookups touch.
-    let data = unsafe { memmap2::Mmap::map(&file)? };
-    let face = ttf_parser::RawFace::parse(&data, u32::try_from(collection_index)?)?;
+fn has_only_colr_version_1_color(data: &[u8], collection_index: usize) -> Result<bool> {
+    let face = ttf_parser::RawFace::parse(data, u32::try_from(collection_index)?)?;
     let has_table = |tag: &[u8; 4]| face.table(ttf_parser::Tag::from_bytes(tag)).is_some();
     let Some(colr) = face.table(ttf_parser::Tag::from_bytes(b"COLR")) else {
         return Ok(false);
@@ -594,7 +674,7 @@ impl AndroidPlatform {
     /// chrome and routes touch/lifecycle events to that Activity's
     /// `SurfaceView`; events flow through `drain_extra_window_events`.
     ///
-    /// Only the size of `options.bounds` is used, as the freeform window's
+    /// Only the size of `options.window_bounds` is used, as the freeform window's
     /// launch size (see [`compute_launch_size`](Self::compute_launch_size)).
     fn open_extra_window(
         &self,
@@ -603,7 +683,8 @@ impl AndroidPlatform {
     ) -> Result<Box<dyn PlatformWindow>> {
         let scale_factor = self.compute_scale_factor();
         let window_id = handle.window_id().as_u64();
-        let launch_size = self.compute_launch_size(&options.bounds, scale_factor);
+        let launch_size =
+            self.compute_launch_size(&options.window_bounds.get_bounds(), scale_factor);
         log::info!(
             "open_extra_window: windowId={window_id} launching ExtraWindowActivity size={launch_size:?}"
         );
@@ -1571,10 +1652,6 @@ impl Platform for AndroidPlatform {
         }
     }
 
-    fn background_executor(&self) -> BackgroundExecutor {
-        self.common.borrow().background_executor.clone()
-    }
-
     fn foreground_executor(&self) -> ForegroundExecutor {
         self.common.borrow().foreground_executor.clone()
     }
@@ -1941,7 +2018,6 @@ impl Platform for AndroidPlatform {
         // lifecycle (onResume etc.) is a different concept and already
         // flows through the app-lifecycle path. Drop the callback.
     }
-    fn set_menus(&self, _menus: Vec<Menu>, _keymap: &Keymap) {}
     fn set_dock_menu(&self, _menu: Vec<MenuItem>, _keymap: &Keymap) {}
     fn on_app_menu_action(&self, _callback: Box<dyn FnMut(&dyn Action)>) {}
     fn on_will_open_app_menu(&self, _callback: Box<dyn FnMut()>) {}
@@ -2011,28 +2087,29 @@ impl Platform for AndroidPlatform {
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
         let android_app = self.android_app.clone();
         let (url, username, password) = (url.to_owned(), username.to_owned(), password.to_vec());
-        self.background_executor().spawn(async move {
-            crate::credentials::write(&android_app, &url, &username, &password)
-        })
+        self.foreground_executor()
+            .background_executor()
+            .spawn(
+                async move { crate::credentials::write(&android_app, &url, &username, &password) },
+            )
     }
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
         let android_app = self.android_app.clone();
         let url = url.to_owned();
-        self.background_executor()
+        self.foreground_executor()
+            .background_executor()
             .spawn(async move { crate::credentials::read(&android_app, &url) })
     }
     fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
         let android_app = self.android_app.clone();
         let url = url.to_owned();
-        self.background_executor()
+        self.foreground_executor()
+            .background_executor()
             .spawn(async move { crate::credentials::delete(&android_app, &url) })
     }
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(AndroidKeyboardLayout)
-    }
-    fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
-        Rc::new(DummyKeyboardMapper)
     }
     fn on_keyboard_layout_change(&self, _callback: Box<dyn FnMut()>) {}
 }

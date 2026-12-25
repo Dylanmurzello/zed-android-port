@@ -41,7 +41,7 @@ git for-each-ref --format='%(refname:short) %(objectname)' 'refs/tags/v0.*' | so
 `.gitattributes` marks `crates/gpui_android/**`, `crates/zdroid_runtime/**`, `README.md` and the other fork-owned files as `merge=ours`. Don't enable the driver in your git config: with it on, *every* 3-way merge of those files keeps the current branch's version silently. That covers rebases and cherry-picks of this fork's own stacked branches and merges from Dylan's repo, not just Zed merges. (2026-10: a rebase dropped an entire commit this way.) Enable it only for the Zed merge itself:
 
 ```sh
-git -c merge.ours.driver=true merge v1.32.0
+git -c merge.ours.driver=true merge v1.34.0
 ```
 
 If an earlier setup enabled it, run `git config --unset merge.ours.driver`.
@@ -69,6 +69,21 @@ Follow [UPSTREAM_MERGE.md](UPSTREAM_MERGE.md), with these differences:
 - `AGENTS.md` is upstream's file for AI agents. Zed 1.30 replaced `.rules` with it and deleted the `CLAUDE.md` and `GEMINI.md` links; the fork keeps both, pointing at `AGENTS.md`, so every agent reads the one copy. Keep two fork changes in it when the merge touches it:
   - The **Zdroid fork** section at the top, the fork's rules for agents. Edit fork rules there, not in tool-specific files, so every agent reads them.
   - Upstream's README review-banner rule (the line starting `* HARD RULE: When modifying any source files`) stays deleted. It makes agents add a banner to `README.md` that only a human may delete, which suits Zed's own pull requests but means a manual edit on every pull request here.
+- When the root `Cargo.lock` conflicts, take the tag's file and let cargo add the fork's packages to it:
+
+  ```sh
+  git checkout --theirs Cargo.lock
+  cargo metadata --format-version 1 > /dev/null
+  ```
+
+  Cargo then locks the newest release of every package that only the fork uses, and the app's reseeded lockfile (next step) does the same for the ones only the app uses. A Zed sync shouldn't update those as a side effect: 0.23.0's had picked `android-activity` 0.6.2, which changes the activity's native code, and nothing had tested it. These are the packages Zed's lockfile doesn't have, and the app's own:
+
+  ```sh
+  diff <(git show v1.34.0:Cargo.lock | grep '^name = ' | sort -u) <(grep '^name = ' Cargo.lock | sort -u) | grep '^>'
+  diff <(grep '^name = ' Cargo.lock | sort -u) <(grep '^name = ' crates/gpui_android/examples/zed_android/Cargo.lock | sort -u) | grep '^>'
+  ```
+
+  Compare their versions with `zdroid`'s lockfiles (`git diff zdroid -- Cargo.lock`), and where one moved, put its old release back in both lockfiles by hand: the entry's version and checksum, and the dependencies that release names differently. `cargo update --precise` isn't a substitute: it also picks other versions for unrelated packages. `cargo metadata --locked` must pass in both workspaces afterwards. Update such a package in a pull request of its own, tested on the tablet.
 - Reseed the Android app's lockfile from the root one before the `cargo ndk` check. A stale example lock can resolve mismatched versions of crates that upstream bumped together (2026-10: `merman` vs `merman-render`):
 
   ```sh
@@ -76,17 +91,24 @@ Follow [UPSTREAM_MERGE.md](UPSTREAM_MERGE.md), with these differences:
   ```
 
   The check then drops the packages the app doesn't use from that copy. Commit the pruned file: CI builds with `--locked`, which fails if the lockfile still needs changes.
+- Since Zed 1.33, gpui isn't in this tree: Zed depends on [zed-industries/gpui](https://github.com/zed-industries/gpui) at the revision its root `Cargo.toml` pins, and Zdroid builds that revision unchanged. Nothing here patches gpui; what Zdroid needs beyond it lives in `crates/gpui_android`, on gpui's public API ([ahead-of-upstream.md](crates/gpui_android/docs/ahead-of-upstream.md)). Two fork-owned manifests repeat the revision because they can't inherit it: `crates/gpui_android/Cargo.toml` (`gpui_renderer_wgpu`, which Zed's own crates don't depend on) and the app's `Cargo.toml` (`gpui`; the app is a workspace of its own). Set both to the root's new revision before reseeding the lockfile:
+
+  ```sh
+  git grep -n 'zed-industries/gpui", rev' -- Cargo.toml crates/gpui_android
+  ```
+
+  A revision left behind builds a second copy of gpui, and the check fails with type mismatches between the two. Also mirror the root's `[patch.crates-io]` table into the app's `Cargo.toml`, as UPSTREAM_MERGE.md says; the app's own `stacker` entry stays.
 - List the upstream files the fork still changes, and drop any patch the new release made unnecessary, for example because upstream fixed the same bug. Each one can conflict again on the next sync:
 
   ```sh
-  git diff --stat v1.32.0 HEAD -- . ':!crates/gpui_android' ':!crates/zdroid_runtime' ':!.github' ':!*.md' ':!Cargo.lock'
+  git diff --stat v1.34.0 HEAD -- . ':!crates/gpui_android' ':!crates/zdroid_runtime' ':!.github' ':!*.md' ':!Cargo.lock'
   ```
 - The Android app can't link the `zed` crate, which is a binary, so it copies the startup code it needs: its `src/zed.rs` copies `crates/zed/src/zed.rs`, its `src/lib.rs` copies a few functions from `crates/zed/src/main.rs`, and `app_menus` in its `src/menu_bar.rs` copies `crates/zed/src/zed/app_menus.rs`. (`crates/zed/src/zed/migrate.rs` is included as it is.) Its `src/title_bar.rs` also copies `render_remote_project_connection`, and its `src/lib.rs` `apply_title_bar_visibility`, from `crates/title_bar/src/title_bar.rs`, a crate the app doesn't link because it brings calls and LiveKit along. The merge doesn't touch the copies, so port what the release changed in the originals, comparing the previous sync's tag with the new one:
 
   ```sh
-  git diff v1.30.2 v1.32.0 -- crates/zed/src/main.rs crates/zed/src/zed.rs crates/zed/src/zed/app_menus.rs crates/title_bar/src/title_bar.rs
+  git diff v1.32.0 v1.34.0 -- crates/zed/src/main.rs crates/zed/src/zed.rs crates/zed/src/zed/app_menus.rs crates/title_bar/src/title_bar.rs
   ```
-- Go through [crates/gpui_android/docs/ahead-of-upstream.md](crates/gpui_android/docs/ahead-of-upstream.md), the features Zdroid implements ahead of Zed. If the release covers one, take upstream's and delete ours.
+- Go through [crates/gpui_android/docs/ahead-of-upstream.md](crates/gpui_android/docs/ahead-of-upstream.md), the features Zdroid implements ahead of Zed and gpui. If the release covers one, take upstream's and delete ours. The trackpad glide there copies private parts of gpui's touch fling; compare them when gpui's `gestures.rs` changed.
 - Push the sync branch and open a pull request into `zdroid`. The **Zdroid APK** check builds the full APK. It covers the `cargo ndk` gate, Gradle, and the bundled helper binaries.
 - Never `git push --tags`. A local clone carries every Zed `v1.x.y` tag, and those match the release trigger.
 
@@ -122,7 +144,8 @@ Fork-specific changes to keep while resolving:
 - Dylan's engine crates, `crates/zd_engine_core` and `crates/zd_loader`, are unformatted, and their `rustfmt.toml` keeps CI's format check off them. Take his versions as they are, except for two fixes the fork made and sent to him, which his next version may carry in his own form:
   - a guest's `execve` passes its signal mask to the new image as `ZD_SIGMASK`, which `main.rs` applies before the jump (exec'd programs started with every signal blocked);
   - the refusal log reads the call's own `x0`, kept before dispatch (it dereferenced the `-errno` result).
-- `async-task` isn't vendored: the revision Zed pins has his fix.
+- `async-task` isn't vendored: 4.8.0, the release Zed uses since 1.33, has his fix.
+- Until Dylan takes Zed 1.33, his tree carries gpui in `crates/gpui`, `crates/gpui_wgpu` and their sibling crates, which Zed 1.33 deleted. A merge from him that changes one of those files conflicts as modify/delete: keep the file deleted, and carry what he changed into `crates/gpui_android` on gpui's public API, as 0.23.0 did with this fork's own gpui patches.
 
 ## Contributing to Dylan's repo
 
@@ -246,9 +269,9 @@ The examples set `device=<tablet-ip>:<port>` first.
 
 - **Logs:** `adb -s "$device" logcat | grep -E 'zed_android|zdroid|ZedDocsProvider'`. Rust logs use the `zed_android` tag at info level and above; the Kotlin side uses `zed_android_*` and `zdroid_*` tags. Crashes, including native ones such as `SIGILL`, are in `adb -s "$device" logcat -b crash -d`.
 - **Install a pull request's APK:** `adb -s "$device" install -r Zdroid-X.Y.Z-<commit>.apk`. The `versionCode` rule under [Testing a pull request](#testing-a-pull-request) still applies.
-- **Tests of `gpui_android`:** the crate only builds for Android, so its tests run on the tablet. In the build container, run `cargo ndk -t arm64-v8a -P 31 test -p gpui_android --no-run --locked` with `CARGO_TARGET_DIR` set to the app's `target`, then `adb push` the newest `target/aarch64-linux-android/debug/deps/gpui_android-*` binary to `/data/local/tmp`, run it there and delete it. CI doesn't run them. `failed_import_removes_only_its_own_destination` fails in its setup there: Android doesn't let adb's shell bind the Unix socket it creates.
+- **Tests of `gpui_android`:** the crate only builds for Android, so its tests run on the tablet. In the build container, run `cargo ndk -t arm64-v8a -P 31 test -p gpui_android --no-run --locked` with `CARGO_TARGET_DIR` set to the app's `target`, then `adb push` the test binary to `/data/local/tmp`, run it there and delete it. The binary is the newest `gpui_android-<hash>` file without an extension under `target/aarch64-linux-android/debug/build/gpui_android/<hash>/out/`, where the pinned Rust 1.100's cargo puts it. CI doesn't run them. `failed_import_removes_only_its_own_destination` fails in its setup there: Android doesn't let adb's shell bind the Unix socket it creates.
 - **Screenshot:** `adb -s "$device" exec-out screencap -p > screen.png`. It captures whatever is on the tablet's screen, so ask its owner first.
-- **A mouse or trackpad without hands:** `adb -s "$device" shell uinput -` reads JSON from stdin and registers a virtual device, whose events go through Android's real input stack, so a virtual trackpad gets `TouchpadInputMapper`, tap to click and classified gestures, and the device goes away when stdin closes. Register one with `{"id":1,"command":"register","name":"test-pad","vid":"0x1d6b","pid":"0x7a02","bus":"usb","configuration":[...],"abs_info":[...]}`, copying the real pad's keys, axes and properties from `getevent -pl <device>`, and send `{"id":1,"command":"inject","events":[type,code,value,...]}` with `{"id":1,"command":"delay","duration":<ms>}` between frames. Delays add to a schedule that doesn't advance while the device is idle, so after a pause add one long enough to catch up, or the next gesture arrives all at once; `{"id":1,"command":"sync","syncToken":"x"}` prints the token when everything before it has been sent. To check the results, `dumpsys input` shows the cursor Android was asked for (`requestedPointerType`) and the pointer's position (`hoveringPointers`, in the panel's unrotated coordinates, with stale entries for other windows). A virtual pad doesn't stand in for the real one's firmware or palm handling. A keyboard or a touchscreen (`INPUT_PROP_DIRECT`) registers the same way, and unlike `input`'s events theirs pass the stage that fades the cursor, whose `alpha` is under `MouseCursorController`.
+- **A mouse or trackpad without hands:** `adb -s "$device" shell uinput -` reads JSON from stdin and registers a virtual device, whose events go through Android's real input stack, so a virtual trackpad gets `TouchpadInputMapper`, tap to click and classified gestures, and the device goes away when stdin closes. Register one with `{"id":1,"command":"register","name":"test-pad","vid":"0x1d6b","pid":"0x7a02","bus":"usb","configuration":[...],"abs_info":[...]}`, copying the real pad's keys, axes and properties from `getevent -pl <device>`, and send `{"id":1,"command":"inject","events":[type,code,value,...]}` with `{"id":1,"command":"delay","duration":<ms>}` between frames. Delays add to a schedule that doesn't advance while the device is idle, so after a pause add one long enough to catch up, or the next gesture arrives all at once; `{"id":1,"command":"sync","syncToken":"x"}` prints the token when everything before it has been sent. To check the results, `dumpsys input` shows the cursor Android was asked for (`requestedPointerType`) and the pointer's position (`hoveringPointers`, in the panel's unrotated coordinates, with stale entries for other windows). A virtual pad doesn't stand in for the real one's firmware or palm handling, and Android damps or drops its slow, short moves, so aim the pointer with a virtual mouse (`REL_X`, `REL_Y`) and keep the pad for gestures. A keyboard or a touchscreen (`INPUT_PROP_DIRECT`) registers the same way, and unlike `input`'s events theirs pass the stage that fades the cursor, whose `alpha` is under `MouseCursorController`. The tablet's lock screen can't be dismissed over adb, so for a long round raise `settings put system screen_off_timeout <ms>` and put the old value back afterwards.
 - **Wake-ups and CPU per thread:** run this with Zdroid open and the tablet untouched. The editor's main loop is the `android_main` thread.
 
   ```sh
@@ -270,7 +293,7 @@ The examples set `device=<tablet-ip>:<port>` first.
   awk 'NR > 1 && $2 > 0 && $2 < 9e18 {print $2}' /tmp/zdroid-latency | sort -n | awk -v period="$period" '{t[NR] = $1} END {span = (t[NR] - t[1]) / 1e9; printf "%d frames over %.1f s: %.1f per second\n", NR, span, (NR - 1) / span; for (i = 2; i <= NR; i++) if (t[i] - t[i - 1] > 1.5 * period) late++; printf "%d of %d gaps were longer than one refresh (%.1f ms)\n", late, NR - 1, period / 1e6}'
   ```
 
-  The `--list` format above is Android 16's. The first line of `--latency` output is the panel's refresh period in nanoseconds, and the second column of each following line is when a frame was presented.
+  The `--list` format above is Android 16's and 17's. The first line of `--latency` output is the panel's refresh period in nanoseconds, and the second column of each following line is when a frame was presented.
 - **CPU profile with function names:** release builds are profileable, and each CI build publishes its library's symbols as the `zdroid-native-symbols` artifact, also attached to releases. Use the symbols from the same build as the installed APK; they're matched by build ID. Unzip the artifact twice, since GitHub wraps it in another zip, and copy `arm64-v8a/libzed_android.so.sym` to `libzed_android.so` in a folder of its own. Record with the tablet's own `simpleperf`, because the copy the NDK's scripts push can't use the `cpu-clock` event, then symbolize with the NDK's scripts:
 
   ```sh

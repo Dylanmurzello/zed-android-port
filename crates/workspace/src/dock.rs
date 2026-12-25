@@ -293,9 +293,13 @@ pub struct Dock {
     zoom_layer_open: bool,
     modal_layer: Entity<ModalLayer>,
     /// Whether a finger is dragging the resize handle, which gpui's drag and
-    /// drop, and so `active_drag_value`, doesn't track on Android.
+    /// drop doesn't track on Android.
     #[cfg(target_os = "android")]
     touch_resizing: bool,
+    /// Whether the mouse is dragging the resize handle. gpui tells only a
+    /// drag's listeners what is dragged, so the handle's notes it here.
+    #[cfg(target_os = "android")]
+    mouse_resizing: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -465,6 +469,8 @@ impl Dock {
                 modal_layer,
                 #[cfg(target_os = "android")]
                 touch_resizing: false,
+                #[cfg(target_os = "android")]
+                mouse_resizing: false,
             }
         });
 
@@ -1346,6 +1352,11 @@ fn touch_resize_listener(
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dispatch_context = Self::dispatch_context(cx);
+        // A drag that ends redraws the window, which gets here.
+        #[cfg(target_os = "android")]
+        if !cx.has_active_drag() {
+            self.mouse_resizing = false;
+        }
         if let Some(entry) = self.visible_entry() {
             let position = self.position;
             // Android widens the handle for fingers and draws a grabber
@@ -1358,12 +1369,10 @@ impl Render for Dock {
             let show_grabber = cfg!(target_os = "android");
             let pill_thickness = px(4.);
             let pill_length = px(32.);
-            let is_this_dragging = show_grabber
-                && cx
-                    .active_drag_value::<DraggedDock>()
-                    .is_some_and(|dragged_dock| dragged_dock.0 == position);
             #[cfg(target_os = "android")]
-            let is_this_dragging = is_this_dragging || self.touch_resizing;
+            let is_this_dragging = self.mouse_resizing || self.touch_resizing;
+            #[cfg(not(target_os = "android"))]
+            let is_this_dragging = false;
             let pill_color = if is_this_dragging {
                 cx.theme().colors().border_focused
             } else {
@@ -1408,11 +1417,20 @@ impl Render for Dock {
                     )
                     .occlude();
                 #[cfg(target_os = "android")]
-                let handle = handle.child(touch_resize_listener(
-                    cx.weak_entity(),
-                    self.workspace.clone(),
-                    position,
-                ));
+                let handle = handle
+                    .on_drag_move(cx.listener(
+                        move |dock, event: &gpui::DragMoveEvent<DraggedDock>, _, cx| {
+                            if event.drag(cx).0 == position && !dock.mouse_resizing {
+                                dock.mouse_resizing = true;
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .child(touch_resize_listener(
+                        cx.weak_entity(),
+                        self.workspace.clone(),
+                        position,
+                    ));
                 match self.position() {
                     DockPosition::Left => deferred(
                         handle

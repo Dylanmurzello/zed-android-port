@@ -7,7 +7,6 @@ Zdroid is the Android port of [Zed](https://zed.dev). Contributions are welcome;
 This repo's diff against upstream Zed is the **Android-specific** delta:
 
 - `crates/gpui_android/` (whole crate, our platform backend)
-- `crates/gpui_platform/` (cfg-gated arm)
 - `crates/zdroid_runtime/` (the Ubuntu runtime: bundled-image install, environment, health)
 - `crates/zdroid_hooks/` (the Android code Zed's crates call from small `cfg(target_os = "android")` blocks)
 - `crates/zd_engine_core/` and `crates/zd_loader/` (the userland chroot engine: path translation core and the static loader; MIT)
