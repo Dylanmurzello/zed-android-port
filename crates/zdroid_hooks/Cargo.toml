@@ -12,7 +12,7 @@ workspace = true
 [lib]
 path = "src/zdroid_hooks.rs"
 
-# `util` and `gpui_util` depend on this crate, so it can't depend on them.
+# `util` depends on this crate, so it can't depend on `util`.
 # `zd_engine_core` has no dependencies.
 [dependencies]
 futures.workspace = true

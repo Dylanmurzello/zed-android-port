@@ -18,7 +18,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
     WindowVisibility, point, px, size,
 };
-use gpui_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
+use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
 use crate::display::AndroidDisplay;
 use crate::insets::PhysicalInsets;
@@ -689,7 +689,7 @@ impl AndroidWindow {
             android_app,
             mouse: crate::events::mouse::MouseState::default(),
             trackpad_scroll: crate::events::mouse::TrackpadScroll::new(tuning),
-            touch_feed: crate::touch::TouchFeed::new(tuning.touch_slop),
+            touch_feed: crate::touch::TouchFeed::new(tuning.touch_slop, tuning.long_press_duration),
             extra_window_id: None,
             ime_composition_start: None,
             ime_composition_text: None,

@@ -45,6 +45,9 @@ use std::{
 use unicase::UniCase;
 
 pub use gpui_util::*;
+// Shadows the one above, which doesn't route spawns into Android's runtime.
+#[cfg(target_os = "android")]
+pub use self::command::new_std_command;
 pub use path::PathExt;
 pub use path::rel_path;
 

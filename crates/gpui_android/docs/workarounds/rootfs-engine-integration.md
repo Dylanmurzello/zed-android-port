@@ -53,7 +53,7 @@ writeup is the editor side.
   list_binaries`), rebuilt at boot and by a watcher on those directories,
   so `apt install` or `cargo install` lands on Zed's PATH within seconds.
   The loader runs the guest program named by `argv[0]`.
-- **The bridge.** `util::command::Command::new` and `gpui_util::
+- **The bridge.** `util::command::Command::new` and `util::
   new_std_command` (both through `zdroid_hooks::new_std_command`) rewrite an absolute program under the files dir to
   `zdload <program>`, so a downloaded language server or the managed Node
   runs in the rootfs. Entries under the farm and `bin/` are exempt, else

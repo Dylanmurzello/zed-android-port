@@ -33,11 +33,11 @@ Plus the crates that don't exist upstream (entirely ours):
 - `AGENTS.md` (upstream Zed's agent-rule file; `CLAUDE.md` and `GEMINI.md` link to it)
 - `.git-blame-ignore-revs`, `.mailmap`, `.prettierrc`, `clippy.toml`, `rustfmt.toml`, `typos.toml` (upstream's style configs)
 - `LICENSE-AGPL`, `LICENSE-APACHE`, `LICENSE-GPL` (inherited licenses)
-- `crates/gpui_platform/`, `crates/onboarding/` (upstream crates we modified in-place; normal 3-way merge applies)
+- `crates/onboarding/` (an upstream crate we modified in-place; normal 3-way merge applies)
 
 ## Files we modify in-place
 
-The upstream Zed files where we add cfg-gates, env-aware paths, or other small patches (including `crates/gpui_platform/` and `crates/onboarding/`). The count drifts between merges (2026-08 measured ~80 modified files); enumerate the current set rather than trusting a number:
+The upstream Zed files where we add cfg-gates, env-aware paths, or other small patches (including `crates/onboarding/`). The count drifts between merges (2026-08 measured ~80 modified files); enumerate the current set rather than trusting a number:
 
 ```sh
 git diff --name-only $(git merge-base origin/main upstream/main)..origin/main \
@@ -45,6 +45,10 @@ git diff --name-only $(git merge-base origin/main upstream/main)..origin/main \
 ```
 
 These use normal 3-way merge. Expect occasional conflicts when upstream refactors them; resolve case-by-case.
+
+### gpui is not in this tree
+
+Since Zed 1.33, gpui lives in [zed-industries/gpui](https://github.com/zed-industries/gpui) and Zed depends on a pinned revision of it. The Android build uses that revision unpatched: a change the port needs in gpui goes into `crates/gpui_android`, on gpui's public API, or waits for upstream (`crates/gpui_android/docs/ahead-of-upstream.md`). `crates/gpui_android/Cargo.toml` and the example's `Cargo.toml` repeat the pinned revision and must follow the root manifest's at every merge; a mismatch builds two copies of gpui and fails the ndk check with type errors.
 
 ### Startup code the app copies (silent-staleness class)
 

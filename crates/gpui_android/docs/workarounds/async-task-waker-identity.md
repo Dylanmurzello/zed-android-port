@@ -1,11 +1,12 @@
 # async-task: one vtable pointer per task waker
 
-**Status:** Upstream. Zed pins `smol-rs/async-task` at `41fd335`
-(smol-rs/async-task#108, since Zed 1.30; `zed-industries/async-task` at
-`015845a` before), which carries the same one-line fix, so this fork doesn't
-vendor the crate; the bounded drain stays.
+**Status:** Upstream. async-task 4.8.0 carries the same one-line fix
+(smol-rs/async-task#108), and Zed uses that release since 1.33 (it pinned
+`smol-rs/async-task` at `41fd335` from 1.30, and `zed-industries/async-task`
+at `015845a` before), so this fork neither vendors nor patches the crate; the
+bounded drain stays.
 **Phase / Commit:** rootfs engine, chunk 2 (remote development check)
-**Files:** `crates/gpui_android/examples/zed_android/Cargo.toml` (`[patch.crates-io] async-task`, the same pinned revision as the root workspace), `crates/gpui_android/src/platform.rs` (bounded drain in `AndroidPlatform::run`)
+**Files:** `crates/gpui_android/src/platform.rs` (bounded drain in `AndroidPlatform::run`)
 
 ## Problem
 
@@ -33,9 +34,9 @@ ends while a runnable re-enqueues itself, so input and painting never ran.
 
 - The one-line fix builds the run-time waker from the header's vtable
   pointer, the one clones already use, so `will_wake` holds between a task's
-  waker and its clones. Zed's pinned `smol-rs/async-task` revision carries it
-  (smol-rs/async-task#108); the root workspace and the Android app's
-  `[patch.crates-io]` both point at that revision.
+  waker and its clones. async-task 4.8.0 carries it (smol-rs/async-task#108,
+  "Preserve cloned waker identity" in its changelog), which is the version
+  the root lockfile and the Android app's resolve.
 - `AndroidPlatform::run` collects the runnables queued at the start of a pass
   and runs only those. A task that re-enqueues itself still costs CPU, but
   input and painting get their turn every pass.
@@ -47,7 +48,7 @@ builds do not show the problem because the two references happen to merge
 there. A proxy waker in the executor would fix the symptom for every future
 but adds an allocation and an atomic per task; the one-line change in
 async-task is where the identity is actually broken. Upstream took the same
-line (smol-rs/async-task#108), and Zed pins that revision since 1.30.
+line (smol-rs/async-task#108) and released it in 4.8.0.
 
 ## Failure mode
 

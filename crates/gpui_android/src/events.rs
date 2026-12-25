@@ -6,6 +6,7 @@
 //! pointer with button presses and classified gestures, go through [`mouse`].
 //! Hardware keys are in [`keyboard`]. See `docs/workarounds/touchpad-input.md`.
 
+mod fling;
 pub(crate) mod keyboard;
 pub(crate) mod mouse;
 
@@ -162,8 +163,12 @@ pub(crate) fn translate_motion(
         };
     }
     if motion.is_touchscreen_finger() {
+        let now = Instant::now();
+        if zdroid_hooks::take_long_press_on_drag_source() {
+            state.touch_feed.long_press_started_on_drag_source(now);
+        }
         return TranslatedMotion {
-            inputs: state.touch_feed.on_event(&motion, Instant::now()),
+            inputs: state.touch_feed.on_event(&motion, now),
             handled: true,
         };
     }
