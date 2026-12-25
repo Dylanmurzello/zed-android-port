@@ -102,9 +102,10 @@ The same day the pull request's build (#90) ran on the tablet (Android 17, One U
 - **Cost.** A 3-second finger drag over the project panel's list, with 45 of its 70 entries on screen, presented 120 frames a second without a late frame in each of six runs. The full-window editor's drag ("Scrolling a full-window editor" above) presented 86 frames a second in each of three runs, with 39–40% of the gaps longer than one refresh, against 88–89 the day before with 0.23.0. That isn't a clean comparison: another app held close to three CPU cores in the background during these runs (`top`), and yesterday's load wasn't recorded. With the editor filling the window, what the change adds to a frame is one hitbox and one listener for each of the four tabs.
 - **Seen, and Zed's own.** A file held still at the list's bottom edge scrolled the list four rows and stopped. `handle_drag_move` in `crates/project_panel/src/project_panel.rs` scrolls one step for each move of the pointer (its task returns after the first step), so a mouse held still does the same, and a real finger's jitter keeps the list moving.
 
+The owner then tried the drags with a real finger, the same day, and reported that they work.
+
 Not checked on the tablet:
 
-- A real finger, which the owner's hand checks cover: how easily a long press on an entry turns into an unwanted move while scrolling the project panel, and whether the list scrolls well under a held entry.
 - `"project_panel": { "drag_and_drop": false }`. It would have meant editing the owner's settings. The entry takes `finger_drag_source` under the condition that gives it `on_drag`.
 - A pane splitter as the first touch after a drag. The dock edge, which claims its touch the same way, was checked.
 - The notification shade and the three-finger screenshot swipe as what takes the touch back. The Home key was checked.
