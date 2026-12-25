@@ -18,7 +18,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
     WindowVisibility, point, px, size,
 };
-use gpui_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
+use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
 use crate::display::AndroidDisplay;
 use crate::insets::PhysicalInsets;
@@ -354,12 +354,10 @@ impl AndroidWindowStatePtr {
     /// and atlas alive so the next `InitWindow` can `replace_surface` cheaply
     /// without rebuilding glyph caches.
     pub(crate) fn detach_surface(&self) {
-        // Keep the renderer alive — gpui's element tree caches
-        // `AtlasTextureId`s into our atlas. Dropping the renderer (and
-        // therefore the atlas) leaves those ids dangling, and the next
-        // paint indexes into an empty `WgpuAtlasStorage`, panicking at
-        // `wgpu_atlas.rs:79`. `unconfigure_surface` clears the swapchain
-        // but keeps the VkSurfaceKHR + atlas + pipelines.
+        // Keep the renderer alive: gpui's cached views hold `AtlasTextureId`s
+        // into its atlas, which in a new renderer's atlas would name no
+        // texture or a different one. `unconfigure_surface` drops the
+        // swapchain but keeps the VkSurfaceKHR, the atlas and the pipelines.
         let mut state = self.state.borrow_mut();
         if let Some(renderer) = state.renderer.as_mut() {
             renderer.unconfigure_surface();
@@ -691,7 +689,7 @@ impl AndroidWindow {
             android_app,
             mouse: crate::events::mouse::MouseState::default(),
             trackpad_scroll: crate::events::mouse::TrackpadScroll::new(tuning),
-            touch_feed: crate::touch::TouchFeed::new(tuning.touch_slop),
+            touch_feed: crate::touch::TouchFeed::new(tuning.touch_slop, tuning.long_press_duration),
             extra_window_id: None,
             ime_composition_start: None,
             ime_composition_text: None,

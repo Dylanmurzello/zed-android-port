@@ -106,6 +106,7 @@ seccomp trap path translator that runs a stock Ubuntu userland.
 | [wgpu device-lost recovery](wgpu-device-lost-recovery.md) | Active | Android GPU driver loses context under memory pressure; need explicit drop+recreate |
 | [Force a paint after surface attach](force-paint-after-surface-attach.md) | Active | Fresh swapchain doesn't get an invalidation event; force one explicit paint |
 | [stacker reads the stack limit on Android](stacker-android-stack-limit.md) | Active | stacker couldn't read the stack limit on Android, so gpui's stack guard mapped a new stack on every guarded call |
+| [Fonts with only COLRv1 color glyphs are left out](colrv1-emoji.md) | Active | gpui's rasterizer can't draw Android's COLRv1 Noto Color Emoji, so emoji drew as blank cells |
 | [Render-pipeline perf polish](deferred-render-pipeline-perf.md) | Deferred | 120Hz opt-in, Mailbox present mode, FrameMetrics instrumentation, ALooper spurious-wake hunt; "feels native-but-not-native" latency budget |
 
 ## Multi-window (L7)

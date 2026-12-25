@@ -97,9 +97,6 @@ pub trait Panel: Focusable + EventEmitter<PanelEvent> + Render + Sized {
     fn enabled(&self, _cx: &App) -> bool {
         true
     }
-    fn is_agent_panel(&self) -> bool {
-        false
-    }
     /// Returns metadata describing how to hide this panel's button from the
     /// status bar by writing to user settings. Implementors should return
     /// `None` if the panel button cannot be hidden through settings.
@@ -138,7 +135,6 @@ pub trait PanelHandle: Send + Sync {
     fn to_any(&self) -> AnyView;
     fn activation_priority(&self, cx: &App) -> u32;
     fn enabled(&self, cx: &App) -> bool;
-    fn is_agent_panel(&self, cx: &App) -> bool;
     fn hide_button_setting(&self, cx: &App) -> Option<HideStatusItem>;
     fn move_to_next_position(&self, window: &mut Window, cx: &mut App) {
         let current_position = self.position(window, cx);
@@ -273,10 +269,6 @@ where
         self.read(cx).enabled(cx)
     }
 
-    fn is_agent_panel(&self, cx: &App) -> bool {
-        self.read(cx).is_agent_panel()
-    }
-
     fn hide_button_setting(&self, cx: &App) -> Option<HideStatusItem> {
         self.read(cx).hide_button_setting(cx)
     }
@@ -301,9 +293,13 @@ pub struct Dock {
     zoom_layer_open: bool,
     modal_layer: Entity<ModalLayer>,
     /// Whether a finger is dragging the resize handle, which gpui's drag and
-    /// drop, and so `active_drag_value`, doesn't track on Android.
+    /// drop doesn't track on Android.
     #[cfg(target_os = "android")]
     touch_resizing: bool,
+    /// Whether the mouse is dragging the resize handle. gpui tells only a
+    /// drag's listeners what is dragged, so the handle's notes it here.
+    #[cfg(target_os = "android")]
+    mouse_resizing: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -473,6 +469,8 @@ impl Dock {
                 modal_layer,
                 #[cfg(target_os = "android")]
                 touch_resizing: false,
+                #[cfg(target_os = "android")]
+                mouse_resizing: false,
             }
         });
 
@@ -943,12 +941,6 @@ impl Dock {
         self.panel_entries.len()
     }
 
-    pub fn has_agent_panel(&self, cx: &App) -> bool {
-        self.panel_entries
-            .iter()
-            .any(|entry| entry.panel.is_agent_panel(cx))
-    }
-
     pub fn activate_panel(&mut self, panel_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if Some(panel_ix) != self.active_panel_index {
             self.restoration.discard_pending();
@@ -1360,6 +1352,11 @@ fn touch_resize_listener(
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dispatch_context = Self::dispatch_context(cx);
+        // A drag that ends redraws the window, which gets here.
+        #[cfg(target_os = "android")]
+        if !cx.has_active_drag() {
+            self.mouse_resizing = false;
+        }
         if let Some(entry) = self.visible_entry() {
             let position = self.position;
             // Android widens the handle for fingers and draws a grabber
@@ -1372,12 +1369,10 @@ impl Render for Dock {
             let show_grabber = cfg!(target_os = "android");
             let pill_thickness = px(4.);
             let pill_length = px(32.);
-            let is_this_dragging = show_grabber
-                && cx
-                    .active_drag_value::<DraggedDock>()
-                    .is_some_and(|dragged_dock| dragged_dock.0 == position);
             #[cfg(target_os = "android")]
-            let is_this_dragging = is_this_dragging || self.touch_resizing;
+            let is_this_dragging = self.mouse_resizing || self.touch_resizing;
+            #[cfg(not(target_os = "android"))]
+            let is_this_dragging = false;
             let pill_color = if is_this_dragging {
                 cx.theme().colors().border_focused
             } else {
@@ -1422,11 +1417,20 @@ impl Render for Dock {
                     )
                     .occlude();
                 #[cfg(target_os = "android")]
-                let handle = handle.child(touch_resize_listener(
-                    cx.weak_entity(),
-                    self.workspace.clone(),
-                    position,
-                ));
+                let handle = handle
+                    .on_drag_move(cx.listener(
+                        move |dock, event: &gpui::DragMoveEvent<DraggedDock>, _, cx| {
+                            if event.drag(cx).0 == position && !dock.mouse_resizing {
+                                dock.mouse_resizing = true;
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .child(touch_resize_listener(
+                        cx.weak_entity(),
+                        self.workspace.clone(),
+                        position,
+                    ));
                 match self.position() {
                     DockPosition::Left => deferred(
                         handle
@@ -1750,6 +1754,7 @@ pub mod test {
         pub default_size: Pixels,
         pub flexible: bool,
         pub activation_priority: u32,
+        pub pane: Option<Entity<Pane>>,
     }
     actions!(test_only, [ToggleTestPanel]);
 
@@ -1767,6 +1772,7 @@ pub mod test {
                 default_size: px(300.),
                 flexible: false,
                 activation_priority,
+                pane: None,
             }
         }
 
@@ -1887,6 +1893,10 @@ pub mod test {
 
         fn activation_priority(&self) -> u32 {
             self.activation_priority
+        }
+
+        fn pane(&self) -> Option<Entity<Pane>> {
+            self.pane.clone()
         }
     }
 

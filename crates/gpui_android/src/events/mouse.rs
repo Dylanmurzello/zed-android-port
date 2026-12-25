@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use android_activity::input::MotionAction;
 use gpui::{
     GestureTuning, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, Pixels, PlatformInput, Point, PointerFling, ScrollDelta, ScrollEvent,
-    ScrollSource, TouchPhase, point, px,
+    NavigationDirection, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource,
+    TouchPhase, point, px,
 };
 
 use super::Motion;
+use super::fling::PointerFling;
 use super::keyboard::modifiers_from_meta;
 
 /// `MotionEvent.BUTTON_*`.

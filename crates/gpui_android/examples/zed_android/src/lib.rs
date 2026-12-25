@@ -28,20 +28,17 @@ use db::AppDatabase;
 use db::kvp::KeyValueStore;
 use editor::Editor;
 use fs::{Fs, RealFs};
-use futures::{FutureExt as _, StreamExt as _};
+use futures::{FutureExt as _, StreamExt as _, future};
 use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, TaskExt as _, UpdateGlobal as _, Window,
 };
 use gpui_tokio::Tokio;
 use log::{error, info};
-use node_runtime::NodeRuntime;
 use onboarding::{FIRST_OPEN, show_onboarding_view};
 use open_path_prompt::OpenPathDelegate;
-use parking_lot::Mutex;
 use picker::Picker;
 use platform_title_bar::TitleBarSettings;
 use project::{DirectoryLister, Project};
-use prompt_store::PromptBuilder;
 use recent_projects::{RemoteSettings, open_remote_project};
 use release_channel::AppVersion;
 use remote::RemoteConnectionOptions;
@@ -370,25 +367,17 @@ fn init_paths() -> HashMap<io::ErrorKind, Vec<&'static Path>> {
 fn load_embedded_fonts(cx: &App) {
     let asset_source = cx.asset_source();
     let font_paths = asset_source.list("fonts").unwrap();
-    let embedded_fonts = Mutex::new(Vec::new());
     let executor = cx.background_executor();
 
-    cx.foreground_executor().block_on(executor.scoped(|scope| {
-        for font_path in &font_paths {
-            if !font_path.ends_with(".ttf") {
-                continue;
-            }
-
-            scope.spawn(async {
-                let font_bytes = asset_source.load(font_path).unwrap().unwrap();
-                embedded_fonts.lock().push(font_bytes);
-            });
-        }
-    }));
-
-    cx.text_system()
-        .add_fonts(embedded_fonts.into_inner())
-        .unwrap();
+    let tasks = font_paths
+        .into_iter()
+        .filter(|font_path| font_path.ends_with(".ttf"))
+        .map(|font_path| {
+            let asset_source = asset_source.clone();
+            executor.spawn(async move { asset_source.load(&font_path).unwrap().unwrap() })
+        });
+    let embedded_fonts = cx.foreground_executor().block_on(future::join_all(tasks));
+    cx.text_system().add_fonts(embedded_fonts).unwrap();
 }
 
 fn prewarm_fonts(cx: &mut App) {
@@ -818,6 +807,8 @@ fn boot(
     gpui_android::storage::setup_user_symlinks(&home);
 
     release_channel::init(zed_release_version(), cx);
+    let release_channel = release_channel::ReleaseChannel::global(cx);
+    cx.set_app_identity(release_channel.app_id(), release_channel.display_name());
     migrate_development_credentials(cx);
     info!("zed_android: release_channel init");
 
@@ -861,9 +852,17 @@ fn boot(
     gpui_tokio::init(cx);
 
     let fs: Arc<dyn Fs> = RealFs::new(None, cx.background_executor().clone());
-    // As Zed's main() loads the login shell's environment here.
+    // As Zed's main() loads the login shell's environment here, and gives
+    // Node.js detection a task to wait on.
     let login_environment_loaded =
         runtime_setup::load_login_environment(fs.clone(), data_path.to_path_buf(), cx);
+    let login_environment_loaded = cx.background_spawn(async move {
+        // An error means the sender is gone, which leaves nothing to wait for.
+        login_environment_loaded.await.ok();
+    });
+    cx.set_global(managed_resources::ShellEnvironmentLoaded(
+        login_environment_loaded.shared(),
+    ));
     zed::watch_settings_files(fs.clone(), cx);
     let (user_keymap_file_rx, user_keymap_watcher) = watch_config_file(
         cx.background_executor(),
@@ -935,44 +934,12 @@ fn boot(
     let workspace_store = cx.new(|cx| WorkspaceStore::new(client.clone(), cx));
     info!("zed_android: UserStore + WorkspaceStore constructed");
 
-    // Zed's NodeRuntime, set up as in crates/zed/src/main.rs. It uses a Node
-    // the runtime has on PATH (`apt install nodejs npm`), or else downloads
-    // its own: the Linux build, which runs in the runtime.
-    let (mut node_options_tx, node_options_rx) =
-        watch::channel::<Option<node_runtime::NodeBinaryOptions>>(None);
-    cx.observe_global::<SettingsStore>(move |cx| {
-        let settings = &project::project_settings::ProjectSettings::get_global(cx).node;
-        let options = node_runtime::NodeBinaryOptions {
-            allow_path_lookup: !settings.ignore_system_version,
-            allow_binary_download: true,
-            use_paths: settings.path.as_ref().map(|node_path| {
-                let node_path = std::path::PathBuf::from(shellexpand::tilde(node_path).as_ref());
-                let npm_path = settings
-                    .npm_path
-                    .as_ref()
-                    .map(|p| std::path::PathBuf::from(shellexpand::tilde(&p).as_ref()));
-                (
-                    node_path.clone(),
-                    npm_path.unwrap_or_else(|| {
-                        node_path
-                            .parent()
-                            .map(|p| p.to_path_buf())
-                            .unwrap_or_default()
-                            .join("npm")
-                    }),
-                )
-            }),
-        };
-        node_options_tx.send(Some(options)).log_err();
-    })
-    .detach();
     ui::observe_scrollbar_settings::<SettingsStore>(cx);
-    let node_runtime = NodeRuntime::new(
-        client.http_client(),
-        Some(login_environment_loaded),
-        node_options_rx,
-    );
-    info!("zed_android: RealFs + NodeRuntime constructed (PATH lookup + managed download)");
+    // As in Zed's main(). Node.js comes through this: a Node the runtime has
+    // on PATH (`apt install nodejs npm`), or else Zed's own download, the
+    // Linux build, which runs in the runtime.
+    let managed_resources = AppState::create_managed_resources(fs.clone(), cx);
+    info!("zed_android: managed resources created");
 
     // gpui_android reads these settings outside any window, including during
     // onboarding, before a pane exists.
@@ -1003,7 +970,7 @@ fn boot(
     languages::init(
         language_registry.clone(),
         fs.clone(),
-        node_runtime.clone(),
+        managed_resources.clone(),
         cx,
     );
     info!("zed_android: languages::init complete (load-grammars feature on)");
@@ -1035,13 +1002,13 @@ fn boot(
 
     let app_session = cx.new(|cx| AppSession::new(session, cx));
     let app_state = Arc::new(AppState {
+        managed_resources,
         languages: language_registry,
         client: client.clone(),
         user_store,
         workspace_store,
         fs: fs.clone(),
         build_window_options: minimal_window_options,
-        node_runtime: node_runtime.clone(),
         session: app_session,
     });
     AppState::set_global(app_state.clone(), cx);
@@ -1175,7 +1142,7 @@ fn boot(
             extension_host_proxy.clone(),
             fs.clone(),
             client.clone(),
-            node_runtime.clone(),
+            app_state.managed_resources.clone(),
             cx,
         );
         zed::eager_load_active_theme_and_icon_theme(fs.clone(), cx);
@@ -1251,7 +1218,6 @@ fn boot(
     language_models::init(app_state.user_store.clone(), app_state.client.clone(), cx);
     // The native agent reads this registry even without Zed-hosted web search.
     web_search::init(cx);
-    let prompt_builder = PromptBuilder::load(app_state.fs.clone(), false, cx);
     // Zed counts an install as new when it creates the installation ID; the
     // app has none, and onboarding hasn't run yet on a new install.
     let is_new_install = matches!(KeyValueStore::global(cx).read_kvp(FIRST_OPEN), Ok(None));
@@ -1262,7 +1228,6 @@ fn boot(
     );
     agent_ui::init(
         app_state.fs.clone(),
-        prompt_builder,
         app_state.languages.clone(),
         is_new_install,
         false,
@@ -1519,6 +1484,11 @@ fn show_path_prompt(path_prompt: gpui_android::PathPrompt, cx: &mut App) {
                     } else {
                         "~/".to_string()
                     };
+                    // A typed `./` or `../` starts from the folder the picker
+                    // opens in. Zed's own prompts start from the active file's
+                    // folder, but these answer the platform's prompt, which
+                    // desktop Zed leaves to the system dialog.
+                    let relative_to = PathBuf::from(&query);
                     if let Some(suggested_name) = path_prompt.suggested_name {
                         query.push_str(&suggested_name);
                     }
@@ -1526,6 +1496,7 @@ fn show_path_prompt(path_prompt: gpui_android::PathPrompt, cx: &mut App) {
                         path_prompt.answer,
                         lister,
                         path_prompt.creating_path,
+                        relative_to,
                         cx,
                     )
                     .show_hidden();
