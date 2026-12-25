@@ -1,9 +1,10 @@
 //! The Android code that Zed's crates call from small `cfg(target_os =
 //! "android")` blocks: process spawning (`util::command`), path
 //! spelling (`fs`), a path lookup fallback and the project environment
-//! (`project`), and the program Zed's shell capture runs (`util`). Keeping
-//! it here leaves one call in each of those crates, which are merged at
-//! every Zed sync.
+//! (`project`), the program Zed's shell capture runs (`util`), and long
+//! presses on elements a finger can drag (`workspace`). Keeping it here
+//! leaves one call in each of those crates, which are merged at every Zed
+//! sync.
 //!
 //! The app registers the runtime's paths at startup. A second registration,
 //! when the Activity is recreated, is ignored.
@@ -12,6 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::FutureExt as _;
 use futures::channel::oneshot;
@@ -26,6 +28,7 @@ static ENVIRONMENT_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static FILES_DIR_SPELLINGS: OnceLock<Option<(PathBuf, PathBuf)>> = OnceLock::new();
 static ZED_HELPER: OnceLock<PathBuf> = OnceLock::new();
 static LOGIN_ENVIRONMENT: OnceLock<Shared<oneshot::Receiver<()>>> = OnceLock::new();
+static LONG_PRESS_ON_DRAG_SOURCE: AtomicBool = AtomicBool::new(false);
 
 fn register<T>(slot: &OnceLock<T>, value: T, name: &str) {
     if slot.set(value).is_err() {
@@ -72,6 +75,21 @@ pub async fn login_environment_loaded() {
     if let Some(loaded) = LOGIN_ENVIRONMENT.get() {
         loaded.clone().await.ok();
     }
+}
+
+/// A finger's long press started on an element that gpui's drag and drop
+/// can move. `workspace::finger_drag` reports it for the elements it marks,
+/// and gpui_android's touch feed, which asks with
+/// [`take_long_press_on_drag_source`], then sends the rest of that touch as
+/// a held left button: gpui starts drags from mouse events only.
+pub fn long_press_started_on_drag_source() {
+    LONG_PRESS_ON_DRAG_SOURCE.store(true, Ordering::Relaxed);
+}
+
+/// Whether [`long_press_started_on_drag_source`] was called since the last
+/// call of this function.
+pub fn take_long_press_on_drag_source() -> bool {
+    LONG_PRESS_ON_DRAG_SOURCE.swap(false, Ordering::Relaxed)
 }
 
 /// `path` with the kernel's spelling of the files dir replaced by the

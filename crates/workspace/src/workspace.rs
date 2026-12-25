@@ -1,5 +1,7 @@
 pub mod active_file_name;
 pub mod dock;
+#[cfg(target_os = "android")]
+pub mod finger_drag;
 pub mod history_manager;
 pub mod invalid_item_view;
 pub mod item;
