@@ -6,7 +6,9 @@
 //! one touch at a time, so `TouchFeed` resolves two-finger gestures itself: a
 //! two-finger tap becomes a secondary click, and a two-finger drag a single touch
 //! at the fingers' centroid. Its taps carry no modifiers either, so a tap with a
-//! key held becomes a click here.
+//! key held becomes a click here. And gpui's drag and drop follows the mouse, so
+//! a long press on an element it can move goes on as a held left button once the
+//! finger moves away.
 //!
 //! Each `AndroidWindowState` owns its own `TouchFeed`, so gestures in different
 //! windows can't interfere.
@@ -16,7 +18,10 @@ use std::mem;
 use std::time::{Duration, Instant};
 
 use android_activity::input::{MotionAction, ToolType};
-use gpui::{MouseButton, Pixels, PlatformInput, Point, TouchId, TouchPhase, point};
+use gpui::{
+    Modifiers, MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point, TouchId, TouchPhase,
+    point, px,
+};
 
 use crate::events::keyboard::modifiers_from_meta;
 use crate::events::mouse::{button_down, button_up};
@@ -41,6 +46,9 @@ struct OpenTouch {
     /// When gpui's recognizer turns the touch into a long press unless it
     /// moves first. `None` for a touch the recognizer doesn't follow.
     long_press_at: Option<Instant>,
+    /// Whether the touch's long press started on an element that gpui's drag
+    /// and drop can move, so that leaving the touch slop drags it.
+    on_drag_source: bool,
 }
 
 impl OpenTouch {
@@ -86,6 +94,19 @@ impl TwoFingerGesture {
     }
 }
 
+/// A finger moving an element with gpui's drag and drop, which starts and
+/// follows a drag by mouse events only: the finger is a held left button from
+/// where it left the touch slop until it lifts.
+struct FingerDrag {
+    pointer_id: i32,
+    /// gpui's recognizer keeps the touch, without its moves, until the drag
+    /// ends. Cancelling it then puts the window back in touch modality, in
+    /// which gpui applies no hover styles and Zed sizes its handles for
+    /// fingers.
+    touch_id: TouchId,
+    position: Point<Pixels>,
+}
+
 /// Feeds one window's finger input to gpui's touch gesture recognizer.
 pub(crate) struct TouchFeed {
     touch_slop: Pixels,
@@ -96,6 +117,7 @@ pub(crate) struct TouchFeed {
     /// By Android pointer id.
     open_touches: HashMap<i32, OpenTouch>,
     two_finger: TwoFingerGesture,
+    drag: Option<FingerDrag>,
 }
 
 impl TouchFeed {
@@ -108,6 +130,20 @@ impl TouchFeed {
             next_touch_id: 0,
             open_touches: HashMap::default(),
             two_finger: TwoFingerGesture::None,
+            drag: None,
+        }
+    }
+
+    /// The long press that gpui's recognizer made of the touch it follows
+    /// started on an element that gpui's drag and drop can move
+    /// (`zdroid_hooks::take_long_press_on_drag_source`). The caller says so
+    /// before it passes on the event that came after the long press.
+    pub(crate) fn long_press_started_on_drag_source(&mut self, now: Instant) {
+        for touch in self.open_touches.values_mut() {
+            touch.on_drag_source = !touch.left_slop
+                && touch
+                    .long_press_at
+                    .is_some_and(|long_press_at| now >= long_press_at);
         }
     }
 
@@ -117,9 +153,10 @@ impl TouchFeed {
     /// simultaneous and distort the fling speed.
     pub(crate) fn on_event(&mut self, event: &Motion, now: Instant) -> Vec<PlatformInput> {
         let mut out = Vec::new();
+        let modifiers = modifiers_from_meta(event.meta_state);
         match event.action {
             MotionAction::Down => {
-                self.cancel_all(&mut out);
+                self.cancel_all(modifiers, &mut out);
                 if let Some(pointer) = event.pointers.first()
                     && !is_palm(pointer)
                 {
@@ -149,9 +186,9 @@ impl TouchFeed {
                 if let Some(pointer) = event.pointers.first() {
                     self.pointer_up(pointer, event, now, &mut out);
                 }
-                self.cancel_all(&mut out);
+                self.cancel_all(modifiers, &mut out);
             }
-            MotionAction::Cancel => self.cancel_all(&mut out),
+            MotionAction::Cancel => self.cancel_all(modifiers, &mut out),
             _ => {}
         }
         out
@@ -179,6 +216,7 @@ impl TouchFeed {
                 position: pointer.position,
                 left_slop: false,
                 long_press_at,
+                on_drag_source: false,
             },
         );
         out.push(touch_input(id, TouchPhase::Started, pointer.position));
@@ -200,6 +238,10 @@ impl TouchFeed {
         now: Instant,
         out: &mut Vec<PlatformInput>,
     ) {
+        // A drag follows one finger, as it follows one mouse.
+        if self.drag.is_some() {
+            return;
+        }
         match self.two_finger {
             TwoFingerGesture::None => {
                 if let Some(first_pointer_id) = self.sole_touch_within_slop()
@@ -241,6 +283,21 @@ impl TouchFeed {
 
     fn pointers_moved(&mut self, event: &Motion, out: &mut Vec<PlatformInput>) {
         let touch_slop = f64::from(self.touch_slop);
+        let modifiers = modifiers_from_meta(event.meta_state);
+        if let Some(drag) = &mut self.drag
+            && let Some(pointer) = event
+                .pointers
+                .iter()
+                .find(|pointer| pointer.id == drag.pointer_id)
+            && pointer.position != drag.position
+        {
+            drag.position = pointer.position;
+            out.push(pointer_move(
+                pointer.position,
+                Some(MouseButton::Left),
+                modifiers,
+            ));
+        }
         for pointer in &event.pointers {
             let Some(touch) = self.open_touches.get_mut(&pointer.id) else {
                 continue;
@@ -248,8 +305,29 @@ impl TouchFeed {
             if touch.position == pointer.position {
                 continue;
             }
+            let left_slop = (pointer.position - touch.start).magnitude() > touch_slop;
+            if touch.on_drag_source && left_slop {
+                // The press goes where the finger landed, on the element the
+                // long press started on. gpui's recognizer would pan from this
+                // move on if nothing claimed the long press, so it gets no more
+                // of the touch's moves.
+                let (touch_id, start) = (touch.id, touch.start);
+                self.open_touches.remove(&pointer.id);
+                out.push(button_down(MouseButton::Left, start, modifiers, 1));
+                out.push(pointer_move(
+                    pointer.position,
+                    Some(MouseButton::Left),
+                    modifiers,
+                ));
+                self.drag = Some(FingerDrag {
+                    pointer_id: pointer.id,
+                    touch_id,
+                    position: pointer.position,
+                });
+                continue;
+            }
             touch.position = pointer.position;
-            touch.left_slop |= (pointer.position - touch.start).magnitude() > touch_slop;
+            touch.left_slop |= left_slop;
             out.push(touch_input(touch.id, TouchPhase::Moved, pointer.position));
         }
 
@@ -309,6 +387,7 @@ impl TouchFeed {
                 position: centroid,
                 left_slop: false,
                 long_press_at: None,
+                on_drag_source: false,
             },
             fingers,
         }
@@ -321,8 +400,17 @@ impl TouchFeed {
         now: Instant,
         out: &mut Vec<PlatformInput>,
     ) {
+        let modifiers = modifiers_from_meta(event.meta_state);
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.pointer_id == pointer.id)
+        {
+            let dropped_at = (!event.canceled).then_some(pointer.position);
+            self.end_drag(dropped_at, modifiers, out);
+            return;
+        }
         if let Some(touch) = self.open_touches.remove(&pointer.id) {
-            let modifiers = modifiers_from_meta(event.meta_state);
             if event.canceled {
                 out.push(touch_input(
                     touch.id,
@@ -373,7 +461,6 @@ impl TouchFeed {
                     now.saturating_duration_since(*second_landed_at) <= TWO_FINGER_TAP_TIMEOUT;
                 self.two_finger = TwoFingerGesture::Ignored;
                 if tapped {
-                    let modifiers = modifiers_from_meta(event.meta_state);
                     out.push(button_down(MouseButton::Right, anchor, modifiers, 1));
                     out.push(button_up(MouseButton::Right, anchor, modifiers, 1));
                 }
@@ -386,10 +473,44 @@ impl TouchFeed {
         }
     }
 
-    /// Palms reach gpui as cancelled touches and end a two-finger gesture
-    /// they're part of.
+    /// Ends the drag: with a drop where the finger lifted, or, when Android
+    /// took the touch back (`dropped_at` is `None`), with a release away from
+    /// every element, so that nothing drops or clicks.
+    fn end_drag(
+        &mut self,
+        dropped_at: Option<Point<Pixels>>,
+        modifiers: Modifiers,
+        out: &mut Vec<PlatformInput>,
+    ) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        let nowhere = point(px(-1.), px(-1.));
+        out.push(button_up(
+            MouseButton::Left,
+            dropped_at.unwrap_or(nowhere),
+            modifiers,
+            1,
+        ));
+        if dropped_at.is_some() {
+            // A lifted finger points at nothing. Left where the drop was, the
+            // pointer would open the tooltip of the element under it.
+            out.push(pointer_move(nowhere, None, modifiers));
+        }
+        out.push(touch_input(drag.touch_id, TouchPhase::Cancelled, nowhere));
+    }
+
+    /// Palms reach gpui as cancelled touches and end a drag or a two-finger
+    /// gesture they're part of.
     fn reject_palms(&mut self, event: &Motion, out: &mut Vec<PlatformInput>) {
         for pointer in event.pointers.iter().filter(|pointer| is_palm(pointer)) {
+            if self
+                .drag
+                .as_ref()
+                .is_some_and(|drag| drag.pointer_id == pointer.id)
+            {
+                self.end_drag(None, modifiers_from_meta(event.meta_state), out);
+            }
             if let Some(touch) = self.open_touches.remove(&pointer.id) {
                 out.push(touch_input(
                     touch.id,
@@ -411,7 +532,8 @@ impl TouchFeed {
         }
     }
 
-    fn cancel_all(&mut self, out: &mut Vec<PlatformInput>) {
+    fn cancel_all(&mut self, modifiers: Modifiers, out: &mut Vec<PlatformInput>) {
+        self.end_drag(None, modifiers, out);
         for (_, touch) in self.open_touches.drain() {
             out.push(touch_input(touch.id, TouchPhase::Cancelled, touch.position));
         }
@@ -438,6 +560,18 @@ fn is_palm(pointer: &MotionPointer) -> bool {
     pointer.tool == ToolType::Palm
 }
 
+fn pointer_move(
+    position: Point<Pixels>,
+    pressed_button: Option<MouseButton>,
+    modifiers: Modifiers,
+) -> PlatformInput {
+    PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        pressed_button,
+        modifiers,
+    })
+}
+
 fn touch_input(id: TouchId, phase: TouchPhase, position: Point<Pixels>) -> PlatformInput {
     PlatformInput::Touch(gpui::TouchEvent {
         id,
@@ -452,7 +586,6 @@ fn touch_input(id: TouchId, phase: TouchPhase, position: Point<Pixels>) -> Platf
 #[cfg(test)]
 mod tests {
     use android_activity::input::{MetaState, Source};
-    use gpui::{Modifiers, px};
 
     use super::*;
 
@@ -463,6 +596,7 @@ mod tests {
         PrimaryUp((f32, f32), Modifiers),
         SecondaryDown((f32, f32)),
         SecondaryUp((f32, f32)),
+        PointerMove((f32, f32), Option<MouseButton>),
     }
 
     fn outputs(inputs: Vec<PlatformInput>) -> Vec<Output> {
@@ -486,6 +620,9 @@ mod tests {
                 }
                 PlatformInput::MouseUp(up) if up.button == MouseButton::Right => {
                     Output::SecondaryUp(coordinates(up.position))
+                }
+                PlatformInput::MouseMove(moved) => {
+                    Output::PointerMove(coordinates(moved.position), moved.pressed_button)
                 }
                 other => panic!("unexpected input {other:?}"),
             })
@@ -863,5 +1000,186 @@ mod tests {
             outputs(feed.on_event(&last_up, now)),
             [Output::Touch(1, TouchPhase::Ended, (200.0, 100.0))]
         );
+    }
+
+    /// Lands a finger at (10, 20) and holds it until gpui's long press, which
+    /// an element gpui can drag reports. Returns the time after it.
+    fn long_press_on_drag_source(feed: &mut TouchFeed) -> Instant {
+        let landed = Instant::now();
+        feed.on_event(
+            &event(MotionAction::Down, vec![finger(0, 10.0, 20.0)]),
+            landed,
+        );
+        let held = landed + LONG_PRESS + Duration::from_millis(1);
+        feed.long_press_started_on_drag_source(held);
+        held
+    }
+
+    #[test]
+    fn a_long_press_on_a_drag_source_goes_on_as_a_held_button() {
+        let mut feed = feed();
+        let held = long_press_on_drag_source(&mut feed);
+
+        let within_slop = event(MotionAction::Move, vec![finger(0, 13.0, 20.0)]);
+        assert_eq!(
+            outputs(feed.on_event(&within_slop, held)),
+            [Output::Touch(0, TouchPhase::Moved, (13.0, 20.0))]
+        );
+        let leaves_slop = with_control(event(MotionAction::Move, vec![finger(0, 30.0, 20.0)]));
+        assert_eq!(
+            outputs(feed.on_event(&leaves_slop, held)),
+            [
+                Output::PrimaryDown((10.0, 20.0), Modifiers::control()),
+                Output::PointerMove((30.0, 20.0), Some(MouseButton::Left)),
+            ]
+        );
+        let moved = event(MotionAction::Move, vec![finger(0, 90.0, 40.0)]);
+        assert_eq!(
+            outputs(feed.on_event(&moved, held)),
+            [Output::PointerMove((90.0, 40.0), Some(MouseButton::Left))]
+        );
+        assert!(outputs(feed.on_event(&moved, held)).is_empty());
+        let up = event(MotionAction::Up, vec![finger(0, 90.0, 40.0)]);
+        assert_eq!(
+            outputs(feed.on_event(&up, held)),
+            [
+                Output::PrimaryUp((90.0, 40.0), Modifiers::default()),
+                Output::PointerMove((-1.0, -1.0), None),
+                Output::Touch(0, TouchPhase::Cancelled, (-1.0, -1.0)),
+            ]
+        );
+
+        // The next touch is gpui's again.
+        feed.on_event(
+            &event(MotionAction::Down, vec![finger(0, 10.0, 20.0)]),
+            held,
+        );
+        let pan = event(MotionAction::Move, vec![finger(0, 30.0, 20.0)]);
+        assert_eq!(
+            outputs(feed.on_event(&pan, held + LONG_PRESS * 2)),
+            [Output::Touch(1, TouchPhase::Moved, (30.0, 20.0))]
+        );
+    }
+
+    #[test]
+    fn a_long_press_elsewhere_stays_a_touch() {
+        let mut feed = feed();
+        let landed = Instant::now();
+        feed.on_event(
+            &event(MotionAction::Down, vec![finger(0, 10.0, 20.0)]),
+            landed,
+        );
+        let held = landed + LONG_PRESS + Duration::from_millis(1);
+        let moved = event(MotionAction::Move, vec![finger(0, 30.0, 20.0)]);
+        assert_eq!(
+            outputs(feed.on_event(&moved, held)),
+            [Output::Touch(0, TouchPhase::Moved, (30.0, 20.0))]
+        );
+        let up = event(MotionAction::Up, vec![finger(0, 30.0, 20.0)]);
+        assert_eq!(
+            outputs(feed.on_event(&up, held)),
+            [Output::Touch(0, TouchPhase::Ended, (30.0, 20.0))]
+        );
+    }
+
+    #[test]
+    fn a_long_press_on_a_drag_source_lifted_in_place_stays_a_touch() {
+        let mut feed = feed();
+        let held = long_press_on_drag_source(&mut feed);
+        let up = event(MotionAction::Up, vec![finger(0, 12.0, 20.0)]);
+        assert_eq!(
+            outputs(feed.on_event(&up, held)),
+            [Output::Touch(0, TouchPhase::Ended, (12.0, 20.0))]
+        );
+    }
+
+    #[test]
+    fn a_drag_source_report_for_another_touch_is_ignored() {
+        let mut feed = feed();
+        let landed = Instant::now();
+        feed.on_event(
+            &event(MotionAction::Down, vec![finger(0, 10.0, 20.0)]),
+            landed,
+        );
+        // The report is of a touch that lifted as this one landed: this one
+        // hasn't been held for a long press.
+        feed.long_press_started_on_drag_source(landed + Duration::from_millis(1));
+        let moved = event(MotionAction::Move, vec![finger(0, 30.0, 20.0)]);
+        assert_eq!(
+            outputs(feed.on_event(&moved, landed + LONG_PRESS * 2)),
+            [Output::Touch(0, TouchPhase::Moved, (30.0, 20.0))]
+        );
+    }
+
+    #[test]
+    fn a_drag_android_takes_back_drops_nothing() {
+        let released_nowhere = [
+            Output::PrimaryUp((-1.0, -1.0), Modifiers::default()),
+            Output::Touch(0, TouchPhase::Cancelled, (-1.0, -1.0)),
+        ];
+        let dragging = || {
+            let mut feed = feed();
+            let held = long_press_on_drag_source(&mut feed);
+            feed.on_event(
+                &event(MotionAction::Move, vec![finger(0, 30.0, 20.0)]),
+                held,
+            );
+            (feed, held)
+        };
+
+        let (mut feed, held) = dragging();
+        let cancel = event(MotionAction::Cancel, vec![finger(0, 30.0, 20.0)]);
+        assert_eq!(outputs(feed.on_event(&cancel, held)), released_nowhere);
+
+        let (mut feed, held) = dragging();
+        let mut up = event(MotionAction::Up, vec![finger(0, 30.0, 20.0)]);
+        up.canceled = true;
+        assert_eq!(outputs(feed.on_event(&up, held)), released_nowhere);
+
+        let (mut feed, held) = dragging();
+        let palm_moved = event(MotionAction::Move, vec![palm(0, 40.0, 20.0)]);
+        assert_eq!(outputs(feed.on_event(&palm_moved, held)), released_nowhere);
+        let up = event(MotionAction::Up, vec![palm(0, 40.0, 20.0)]);
+        assert!(outputs(feed.on_event(&up, held)).is_empty());
+    }
+
+    #[test]
+    fn other_fingers_do_nothing_during_a_drag() {
+        let mut feed = feed();
+        let held = long_press_on_drag_source(&mut feed);
+        feed.on_event(
+            &event(MotionAction::Move, vec![finger(0, 30.0, 20.0)]),
+            held,
+        );
+
+        let second_down = event_at(
+            MotionAction::PointerDown,
+            1,
+            vec![finger(0, 30.0, 20.0), finger(1, 200.0, 100.0)],
+        );
+        assert!(outputs(feed.on_event(&second_down, held)).is_empty());
+        let both_moved = event(
+            MotionAction::Move,
+            vec![finger(0, 50.0, 20.0), finger(1, 220.0, 100.0)],
+        );
+        assert_eq!(
+            outputs(feed.on_event(&both_moved, held)),
+            [Output::PointerMove((50.0, 20.0), Some(MouseButton::Left))]
+        );
+        let first_up = event_at(
+            MotionAction::PointerUp,
+            0,
+            vec![finger(0, 50.0, 20.0), finger(1, 220.0, 100.0)],
+        );
+        assert_eq!(
+            outputs(feed.on_event(&first_up, held)),
+            [
+                Output::PrimaryUp((50.0, 20.0), Modifiers::default()),
+                Output::PointerMove((-1.0, -1.0), None),
+                Output::Touch(0, TouchPhase::Cancelled, (-1.0, -1.0)),
+            ]
+        );
+        let last_up = event(MotionAction::Up, vec![finger(1, 220.0, 100.0)]);
+        assert!(outputs(feed.on_event(&last_up, held)).is_empty());
     }
 }

@@ -6875,6 +6875,15 @@ impl ProjectPanel {
                     ))
                     .overflow_x(),
             )
+            // gpui's drag and drop follows the mouse. This lets a finger's long
+            // press start the entry's drag (`workspace::finger_drag`).
+            .map(|this| {
+                #[cfg(target_os = "android")]
+                if !is_sticky && settings.drag_and_drop {
+                    return this.child(workspace::finger_drag::finger_drag_source());
+                }
+                this
+            })
             .when_some(validation_color_and_message, |this, (color, message)| {
                 this.relative().child(deferred(
                     div()

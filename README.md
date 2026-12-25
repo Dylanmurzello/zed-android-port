@@ -35,7 +35,7 @@ Dylan's 0.4.5 took everything below through Zdroid 0.21.1. The fork keeps mergin
 
 **Touch, keyboard and pointer**
 
-- Zed's touch gestures: momentum scrolling, double-tap to select a word, and two-finger swipes that scroll. A finger also drags pane splitters and dock edges. Tabs always show their close button.
+- Zed's touch gestures: momentum scrolling, double-tap to select a word, and two-finger swipes that scroll. A finger also drags pane splitters and dock edges, and a long press followed by a drag moves tabs and project panel entries. Tabs always show their close button.
 - The on-screen keyboard behaves like other Android apps': it shows when you tap a text field or open a search box, not when you open a file, and the window's content stays above it. Its toggle is in the status bar.
 - Long press in the terminal opens its context menu, with **Open in Browser** for a selected link.
 - A physical keyboard types what the layout in Android's settings says, including AltGr characters and dead keys, whose accent shows until the next key, and letters a US keyboard doesn't have still work in shortcuts.
@@ -174,6 +174,7 @@ Each surface toggles in **Settings → Android** (or on the first-run onboarding
 - **Two-finger tap** for right-click
 - **Long-press** to select a word
 - **Long-press and drag** to extend the selection
+- **Long-press and drag** on a tab or a project panel entry moves it
 - **Scrollbar tap and drag** snaps the thumb to your finger and follows
 
 ### Hardware mouse / trackpad

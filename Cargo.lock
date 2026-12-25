@@ -7586,6 +7586,7 @@ dependencies = [
  "util",
  "uuid",
  "zd_engine_core",
+ "zdroid_hooks",
  "zdroid_runtime",
 ]
 
@@ -22781,6 +22782,7 @@ dependencies = [
  "url",
  "util",
  "uuid",
+ "zdroid_hooks",
  "zed_actions",
  "zlog",
 ]

@@ -3097,6 +3097,10 @@ impl Pane {
                         |this| this.child(read_only_toggle(true)),
                     ),
             );
+        // gpui's drag and drop follows the mouse. This lets a finger's long
+        // press start the tab's drag (`finger_drag.rs`).
+        #[cfg(target_os = "android")]
+        let tab = tab.child(crate::finger_drag::finger_drag_source());
 
         let single_entry_to_resolve = (self.items[ix].buffer_kind(cx) == ItemBufferKind::Singleton)
             .then(|| self.items[ix].project_entry_ids(cx).get(0).copied())

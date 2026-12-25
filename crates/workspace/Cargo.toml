@@ -73,6 +73,9 @@ util.workspace = true
 uuid.workspace = true
 zed_actions.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+zdroid_hooks.workspace = true
+
 [dev-dependencies]
 client = { workspace = true, features = ["test-support"] }
 ctor.workspace = true
