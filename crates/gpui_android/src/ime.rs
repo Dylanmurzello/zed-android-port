@@ -223,10 +223,12 @@ pub(crate) enum ImeEvent {
     /// edits.
     FinishComposingText,
     /// `deleteSurroundingText(before, after)`. Backspace / delete span
-    /// around the cursor.
+    /// around the cursor. `meta_state` holds the extra keys row's active
+    /// modifiers, for a terminal, which gets the deletion as key presses.
     DeleteSurroundingText {
         before_length: i32,
         after_length: i32,
+        meta_state: u32,
     },
     /// `setSelection(start, end)`. The IME's view of the selection, which
     /// its next edit is relative to; LatinIME deletes a selection as
@@ -294,8 +296,11 @@ fn debug_event(event: &ImeEvent) -> String {
         ImeEvent::DeleteSurroundingText {
             before_length,
             after_length,
+            meta_state,
         } => {
-            format!("DeleteSurroundingText before={before_length} after={after_length}")
+            format!(
+                "DeleteSurroundingText before={before_length} after={after_length} meta={meta_state:#x}"
+            )
         }
         ImeEvent::SetSelection { start, end } => format!("SetSelection {start}..{end}"),
         ImeEvent::KeyEvent {
@@ -547,6 +552,32 @@ pub(crate) fn notify_text_state(window_ptr: &AndroidWindowStatePtr) {
     }
 }
 
+const KEYCODE_ENTER: u32 = 66;
+const KEYCODE_DEL: u32 = 67;
+const KEYCODE_FORWARD_DEL: u32 = 112;
+
+/// Keyboards may ask to delete `Int.MAX_VALUE` characters to clear a field,
+/// which would block the main thread if each one became a key press.
+const MAX_TERMINAL_DELETE_PRESSES: i32 = 256;
+
+/// Presses and releases a key as if the on-screen keyboard had sent it.
+fn press_key(window_ptr: &AndroidWindowStatePtr, keycode: u32, meta_state: u32) {
+    const ACTION_DOWN: i32 = 0;
+    const ACTION_UP: i32 = 1;
+    for action in [ACTION_DOWN, ACTION_UP] {
+        if let Some(input) = crate::events::translate_extra_key_event(
+            window_ptr,
+            action,
+            VIRTUAL_KEYBOARD,
+            keycode,
+            meta_state,
+            0,
+        ) {
+            window_ptr.handle_input(input);
+        }
+    }
+}
+
 fn apply_event(window_ptr: &AndroidWindowStatePtr, event: ImeEvent) {
     log::debug!("ime::apply_event {:?}", debug_event(&event));
     let needs_mirror_push = match event {
@@ -590,8 +621,27 @@ fn apply_event(window_ptr: &AndroidWindowStatePtr, event: ImeEvent) {
         ImeEvent::DeleteSurroundingText {
             before_length,
             after_length,
+            meta_state,
         } => {
             let ime_selection = take_ime_selection(window_ptr);
+            let Some(target_kind) = window_ptr.with_input_handler(probe_target_kind) else {
+                return;
+            };
+            if target_kind == ImeTargetKind::Terminal {
+                // A terminal has no text to take a range out of: it reports its
+                // cursor at 0 and ignores empty replacements. The shell edits
+                // its own line when it gets the keys.
+                for (keycode, length) in [
+                    (KEYCODE_FORWARD_DEL, after_length),
+                    (KEYCODE_DEL, before_length),
+                ] {
+                    for _ in 0..length.clamp(0, MAX_TERMINAL_DELETE_PRESSES) {
+                        press_key(window_ptr, keycode, meta_state);
+                    }
+                }
+                notify_text_state(window_ptr);
+                return;
+            }
             let deleted = window_ptr.with_input_handler(|handler| {
                 // Around the selection the IME set, else the editor's own.
                 let range = match ime_selection {
@@ -657,21 +707,7 @@ fn apply_event(window_ptr: &AndroidWindowStatePtr, event: ImeEvent) {
             // to the focused element (newline in the editor, run in the
             // terminal, confirm in a picker).
             log::debug!("ime::editor_action {action_id} -> Enter");
-            const ACTION_DOWN: i32 = 0;
-            const ACTION_UP: i32 = 1;
-            const KEYCODE_ENTER: u32 = 66;
-            for key_action in [ACTION_DOWN, ACTION_UP] {
-                if let Some(input) = crate::events::translate_extra_key_event(
-                    window_ptr,
-                    key_action,
-                    VIRTUAL_KEYBOARD,
-                    KEYCODE_ENTER,
-                    0,
-                    0,
-                ) {
-                    window_ptr.handle_input(input);
-                }
-            }
+            press_key(window_ptr, KEYCODE_ENTER, 0);
             true
         }
     };
@@ -767,12 +803,14 @@ pub extern "system" fn Java_com_zdroid_NativeBridge_nativeImeDeleteSurroundingTe
     window_id: i64,
     before_length: i32,
     after_length: i32,
+    meta_state: i32,
 ) {
     dispatch_event(
         window_id as u64,
         ImeEvent::DeleteSurroundingText {
             before_length,
             after_length,
+            meta_state: meta_state as u32,
         },
     );
 }

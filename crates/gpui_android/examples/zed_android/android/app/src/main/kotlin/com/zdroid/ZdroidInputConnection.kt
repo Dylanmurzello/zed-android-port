@@ -142,8 +142,16 @@ class ZdroidInputConnection(hostView: View, private val host: ImeHost) :
     }
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-        debugLog { "IC.deleteSurroundingText w=$windowId before=$beforeLength after=$afterLength" }
-        NativeBridge.nativeImeDeleteSurroundingText(windowId, beforeLength, afterLength)
+        val modifier = host.extraKeysModifierState
+        debugLog {
+            "IC.deleteSurroundingText w=$windowId before=$beforeLength after=$afterLength " +
+                "extras=0x${Integer.toHexString(modifier)}"
+        }
+        NativeBridge.nativeImeDeleteSurroundingText(windowId, beforeLength, afterLength, modifier)
+        // Only a terminal gets the deletion as key presses, which use the modifier up.
+        if (modifier != 0 && host.currentImeMode == ImeInputMode.TERMINAL) {
+            host.clearExtrasPendingModifier()
+        }
         return true
     }
 

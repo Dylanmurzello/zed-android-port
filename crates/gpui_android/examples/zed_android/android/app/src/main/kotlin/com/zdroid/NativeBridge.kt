@@ -151,11 +151,13 @@ object NativeBridge {
     external fun nativeImeSetSelection(windowId: Long, start: Int, end: Int)
 
     /// IME `deleteSurroundingText(before, after)`. Backspace / delete
-    /// spans a range around the cursor of the target window.
+    /// spans a range around the cursor of the target window. A terminal
+    /// gets it as key presses, with the modifiers in `metaState`.
     external fun nativeImeDeleteSurroundingText(
         windowId: Long,
         beforeLength: Int,
         afterLength: Int,
+        metaState: Int,
     )
 
     /// IME `sendKeyEvent` fallback for hardware-style key events the
