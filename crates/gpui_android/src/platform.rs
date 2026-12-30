@@ -514,12 +514,34 @@ impl AndroidPlatform {
         Some(crate::multi_window::LaunchSize { width, height })
     }
 
-    /// Read the device's display density and convert to a scale factor.
-    /// Android reports density in dpi where 160 dpi = 1.0x, so 336 dpi
-    /// becomes ~2.1x. Falls back to 1.0 if the density isn't yet
-    /// reported (e.g. very early in startup before the first config arrives).
+    /// Read the effective display scale factor: the user's `display_dpi`
+    /// override when set (80..=640 DPI, i.e. 0.5x..=4.0x), otherwise the
+    /// device's reported density (160 dpi = 1.0x), falling back to 1.0.
     fn compute_scale_factor(&self) -> f32 {
+        if let Some(dpi) = crate::display::display_dpi_override() {
+            return (dpi as f32 / 160.0).clamp(0.5, 4.0);
+        }
         self.config_scale_factor().unwrap_or(1.0)
+    }
+
+    fn apply_display_dpi(&self) {
+        if !crate::display::take_display_dpi_changed() {
+            return;
+        }
+        let scale_factor = self.compute_scale_factor();
+        let windows: Vec<_> = {
+            let common = self.common.borrow();
+            common
+                .window
+                .iter()
+                .chain(common.extra_windows.values())
+                .cloned()
+                .collect()
+        };
+        log::info!("AndroidPlatform: applying display scale factor {scale_factor}");
+        for window_ptr in windows {
+            window_ptr.set_scale_factor(scale_factor);
+        }
     }
 
     fn config_scale_factor(&self) -> Option<f32> {
@@ -1595,6 +1617,7 @@ impl Platform for AndroidPlatform {
             self.deliver_power_mode_change();
 
             self.apply_window_insets();
+            self.apply_display_dpi();
 
             // Drain JNI-side IME events (commit/composition/key/delete
             // delivered by `ZdroidInputConnection` on Android's UI

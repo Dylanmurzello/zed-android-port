@@ -8,8 +8,8 @@ use gpui::{
     AnyElement, App, Context, IntoElement, Render, Subscription, UpdateGlobal as _, Window, div,
 };
 use settings::{
-    AndroidInputSettingsContent, RegisterSetting, Settings, SettingsContent, SettingsStore,
-    ShowCloseButton,
+    AndroidInputSettingsContent, DisplayDpi, RegisterSetting, Settings, SettingsContent,
+    SettingsStore, ShowCloseButton,
 };
 use ui::{IconButton, IconName, IconSize, Switch, Tooltip, prelude::*};
 use workspace::{HideStatusItem, ItemHandle, StatusItemView};
@@ -19,6 +19,7 @@ pub struct AndroidInputSettings {
     pub on_screen_keyboard: bool,
     pub programming_extras_row: bool,
     pub invert_scroll: bool,
+    pub display_dpi: u32,
 }
 
 impl Settings for AndroidInputSettings {
@@ -28,6 +29,7 @@ impl Settings for AndroidInputSettings {
             on_screen_keyboard: android_input.on_screen_keyboard.unwrap_or(true),
             programming_extras_row: android_input.programming_extras_row.unwrap_or(false),
             invert_scroll: android_input.invert_scroll.unwrap_or(false),
+            display_dpi: android_input.display_dpi.map(|dpi| dpi.0).unwrap_or(0),
         }
     }
 }
@@ -42,6 +44,7 @@ pub fn set_default_settings(cx: &mut App) {
                 on_screen_keyboard: Some(true),
                 programming_extras_row: Some(false),
                 invert_scroll: Some(false),
+                display_dpi: Some(DisplayDpi(0)),
             });
             defaults.tabs.get_or_insert_default().show_close_button = Some(ShowCloseButton::Always);
         });

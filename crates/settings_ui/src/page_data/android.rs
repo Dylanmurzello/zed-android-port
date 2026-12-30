@@ -204,6 +204,30 @@ pub(super) fn android_page() -> SettingsPage {
                 metadata: None,
                 files: USER,
             }),
+            SettingsPageItem::SectionHeader("Display"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Display DPI",
+                description: "Override display density in DPI (160 = 1.0x, 240 = 1.5x, 320 = 2.0x). Lower values make the entire UI smaller and give more screen space. Set to 0 or auto for the system default; values below 80 use the system default.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("android_input.display_dpi"),
+                    pick: |settings_content| {
+                        settings_content
+                            .android_input
+                            .as_ref()?
+                            .display_dpi
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .android_input
+                            .get_or_insert_default()
+                            .display_dpi = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
             SettingsPageItem::SectionHeader("Trackpad and Mouse"),
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Invert Scroll Direction",

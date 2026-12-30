@@ -77,6 +77,12 @@ pub fn set_invert_scroll(enabled: bool) {
     ime::INVERT_SCROLL.store(enabled, std::sync::atomic::Ordering::Release);
 }
 
+/// Push the user's `android_input.display_dpi` override (0 or below 80 uses
+/// the system display density; otherwise clamped to 80..=640 DPI).
+pub fn set_display_dpi(dpi: u32) {
+    display::set_display_dpi_override(dpi);
+}
+
 /// Whether the on-screen keyboard is showing, as Kotlin last reported it
 /// (or as just requested, until Kotlin confirms).
 pub fn soft_keyboard_visible() -> bool {

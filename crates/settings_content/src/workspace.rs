@@ -557,6 +557,61 @@ pub struct TabBarSettingsContent {
     pub show_pinned_tabs_in_separate_row: Option<bool>,
 }
 
+/// Display density override in DPI for Android (160 = 1.0x).
+/// `0` (and values below 80) uses the system display density.
+#[derive(
+    Copy,
+    Clone,
+    Default,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    MergeFrom,
+    JsonSchema,
+)]
+#[serde(transparent)]
+pub struct DisplayDpi(pub u32);
+
+impl From<u32> for DisplayDpi {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl std::fmt::Display for DisplayDpi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0 == 0 {
+            write!(f, "auto")
+        } else {
+            write!(f, "{}dpi", self.0)
+        }
+    }
+}
+
+impl std::str::FromStr for DisplayDpi {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let trimmed = input.trim();
+        if trimmed.eq_ignore_ascii_case("auto") {
+            return Ok(Self(0));
+        }
+        let numeric = trimmed
+            .strip_suffix("dpi")
+            .or_else(|| trimmed.strip_suffix("DPI"))
+            .unwrap_or(trimmed)
+            .trim();
+        numeric
+            .parse::<u32>()
+            .map(|value| Self(value.min(640)))
+            .map_err(|error| anyhow::anyhow!("failed to parse display DPI '{input}': {error}"))
+    }
+}
+
 /// Settings specific to the Android port: touch / on-screen
 /// keyboard behavior that doesn't apply on other platforms.
 #[with_fallible_options]
@@ -586,6 +641,13 @@ pub struct AndroidInputSettingsContent {
     ///
     /// Default: false
     pub invert_scroll: Option<bool>,
+    /// Override display density in DPI (160 = 1.0x, 240 = 1.5x, 320 = 2.0x).
+    /// Lower values make the entire UI smaller and give more screen space.
+    /// Set to `0` (`auto`) for the system default; values below 80 use the
+    /// system default. Clamped to at most 640 DPI.
+    ///
+    /// Default: 0 (system default)
+    pub display_dpi: Option<DisplayDpi>,
 }
 
 /// Settings specific to the Android port: how the app behaves while

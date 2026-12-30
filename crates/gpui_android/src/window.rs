@@ -400,6 +400,44 @@ impl AndroidWindowStatePtr {
         self.notify_resize();
     }
 
+    /// Applies a new logical scale factor without changing the physical surface
+    /// size, re-emitting resize and insets callbacks so the whole UI re-lays out.
+    pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
+        let should_notify = {
+            let mut state = self.state.borrow_mut();
+            let previous_scale = state.scale_factor;
+            if (previous_scale - scale_factor).abs() < f32::EPSILON {
+                return;
+            }
+            state.scale_factor = scale_factor;
+            let (width, height) = if let Some(native_window) = state.native_window.as_ref() {
+                (native_window.width() as f32, native_window.height() as f32)
+            } else {
+                (
+                    state.bounds.size.width.as_f32() * previous_scale,
+                    state.bounds.size.height.as_f32() * previous_scale,
+                )
+            };
+            state.bounds = Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(width / scale_factor), px(height / scale_factor)),
+            };
+            state.force_render = true;
+            !state.closed
+        };
+        if !should_notify {
+            return;
+        }
+        self.notify_resize();
+        let callback = self.callbacks.borrow_mut().insets_changed.take();
+        if let Some(mut callback) = callback {
+            let window_insets = self.state.borrow().window_insets();
+            callback(window_insets);
+            self.callbacks.borrow_mut().insets_changed = Some(callback);
+        }
+        request_frame_callback();
+    }
+
     /// Records the insets the window's Activity reported. While the keyboard
     /// slides, each frame resizes gpui's layout area, like a live window
     /// resize; the surface stays as it is.
