@@ -74,6 +74,8 @@ const CONTENT_GROUP_TAB_INDEX: isize = 5;
 
 const SIDEBAR_WIDTH: Pixels = px(226.);
 const CONTENT_MIN_WIDTH: Pixels = px(400.);
+#[cfg(target_os = "android")]
+const COMPACT_WIDTH_BREAKPOINT: Pixels = px(600.);
 
 actions!(
     settings_editor,
@@ -932,8 +934,13 @@ fn open_settings_editor_with(
                     // Do not make the settings window thinner than this,
                     // otherwise, the space used to display the actual content
                     // gets so small that certain sections grow too tall due
-                    // to intense text wrapping.
-                    width: SIDEBAR_WIDTH + CONTENT_MIN_WIDTH,
+                    // to intense text wrapping. On Android, compact widths
+                    // collapse to a single-pane list/detail view instead.
+                    width: if cfg!(target_os = "android") {
+                        px(280.0)
+                    } else {
+                        SIDEBAR_WIDTH + CONTENT_MIN_WIDTH
+                    },
                     height: px(240.0),
                 }),
                 window_bounds: Some(WindowBounds::centered(display_id, scaled_bounds, cx)),
@@ -1005,6 +1012,8 @@ pub struct SettingsWindow {
     search_index: Option<Arc<SearchIndex>>,
     list_state: ListState,
     bottom_spacer_height: Pixels,
+    #[cfg(target_os = "android")]
+    compact_show_nav: bool,
     shown_errors: HashSet<String>,
     pub(crate) hidden_deleted_skill_directory_paths: HashSet<PathBuf>,
     pub(crate) regex_validation_error: Option<String>,
@@ -2048,6 +2057,8 @@ impl SettingsWindow {
             sandbox_host_validation_error: None,
             list_state,
             bottom_spacer_height: px(0.),
+            #[cfg(target_os = "android")]
+            compact_show_nav: true,
             last_copied_link_path: None,
             provider_configuration_views: HashMap::default(),
             configuring_provider: None,
@@ -3235,13 +3246,19 @@ impl SettingsWindow {
                     cx,
                 );
             }))
-            .w(SIDEBAR_WIDTH)
+            .map(|this| {
+                #[cfg(target_os = "android")]
+                if window.viewport_size().width < COMPACT_WIDTH_BREAKPOINT {
+                    return this.w_full().flex_1();
+                }
+                this.w(SIDEBAR_WIDTH)
+                    .flex_none()
+                    .border_r_1()
+                    .border_color(cx.theme().colors().border)
+            })
             .h_full()
             .p_2p5()
             .when(cfg!(target_os = "macos"), |this| this.pt_10())
-            .flex_none()
-            .border_r_1()
-            .border_color(cx.theme().colors().border)
             .bg(cx.theme().colors().panel_background)
             .child(self.render_search(window, cx))
             .child(
@@ -3354,6 +3371,10 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         self.open_navbar_entry_page(navbar_entry_index);
+        #[cfg(target_os = "android")]
+        if focus_content {
+            self.compact_show_nav = false;
+        }
         cx.notify();
 
         let mut handle_to_focus = None;
@@ -4152,19 +4173,42 @@ impl SettingsWindow {
                 window.focus_prev(cx);
             }))
             .track_focus(&self.content_focus_handle.focus_handle(cx))
-            .pt_6()
-            .gap_4()
-            .flex_1()
-            .min_w_0()
-            .bg(cx.theme().colors().editor_background)
-            .child(
-                v_flex()
-                    .px_8()
+            .map(|this| {
+                #[cfg(target_os = "android")]
+                let is_compact = window.viewport_size().width < COMPACT_WIDTH_BREAKPOINT;
+                #[cfg(not(target_os = "android"))]
+                let is_compact = false;
+                let compact_back_row = (is_compact && current_sub_page.is_none()).then(|| {
+                    h_flex().w_full().gap_1().items_center().child(
+                        Button::new("settings-compact-back", "Settings")
+                            .start_icon(Icon::new(IconName::ArrowLeft).size(IconSize::Small))
+                            .style(ButtonStyle::Subtle)
+                            .on_click(cx.listener(|_this, _, _window, cx| {
+                                #[cfg(target_os = "android")]
+                                {
+                                    _this.compact_show_nav = true;
+                                    cx.notify();
+                                }
+                                let _ = cx;
+                            })),
+                    )
+                });
+                let header_container = v_flex()
+                    .when(is_compact, |this| this.px_3())
+                    .when(!is_compact, |this| this.px_8())
                     .gap_2()
+                    .children(compact_back_row)
                     .child(page_header)
                     .child(warning_banner)
-                    .child(restricted_banner),
-            )
+                    .child(restricted_banner);
+                this.when(is_compact, |this| this.pt_3())
+                    .when(!is_compact, |this| this.pt_6())
+                    .gap_4()
+                    .flex_1()
+                    .min_w_0()
+                    .bg(cx.theme().colors().editor_background)
+                    .child(header_container)
+            })
             .child(
                 div()
                     .flex_1()
@@ -4758,8 +4802,18 @@ impl Render for SettingsWindow {
                         .when(!cfg!(target_os = "macos"), |this| {
                             this.border_t_1().border_color(cx.theme().colors().border)
                         })
-                        .child(self.render_nav(window, cx))
-                        .child(self.render_page(window, cx)),
+                        .map(|this| {
+                            #[cfg(target_os = "android")]
+                            if window.viewport_size().width < COMPACT_WIDTH_BREAKPOINT {
+                                return if self.compact_show_nav {
+                                    this.child(self.render_nav(window, cx))
+                                } else {
+                                    this.child(self.render_page(window, cx))
+                                };
+                            }
+                            this.child(self.render_nav(window, cx))
+                                .child(self.render_page(window, cx))
+                        }),
                 ),
             window,
             cx,
@@ -5527,6 +5581,8 @@ pub mod test {
                 search_index: None,
                 list_state: ListState::new(0, gpui::ListAlignment::Top, px(0.0)),
                 bottom_spacer_height: px(0.),
+                #[cfg(target_os = "android")]
+                compact_show_nav: true,
                 shown_errors: HashSet::default(),
                 hidden_deleted_skill_directory_paths: HashSet::default(),
                 regex_validation_error: None,
@@ -5667,6 +5723,8 @@ pub mod test {
             search_index: None,
             list_state: ListState::new(0, gpui::ListAlignment::Top, px(0.0)),
             bottom_spacer_height: px(0.),
+            #[cfg(target_os = "android")]
+            compact_show_nav: true,
             shown_errors: HashSet::default(),
             hidden_deleted_skill_directory_paths: HashSet::default(),
             regex_validation_error: None,

@@ -40,6 +40,10 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
     vec![gpui::KeyBinding::new("ctrl-alt-m", ToggleAppMenuBar, None)]
 }
 
+/// Below this logical width, collapse all app menus into a single overflow menu
+/// button so items never clip behind a phone's screen edge or camera punch-hole.
+const COMPACT_MENU_BREAKPOINT: Pixels = px(560.);
+
 pub struct MenuBar {
     hidden: bool,
     workspace: WeakEntity<Workspace>,
@@ -139,6 +143,58 @@ impl Render for MenuBar {
             } else {
                 center_cutout = Some(cutout);
             }
+        }
+
+        if viewport_width < COMPACT_MENU_BREAKPOINT {
+            let workspace = self.workspace.clone();
+            let bar_height = center_cutout
+                .map(|cutout| cutout.bottom.max(px(24.0)).min(px(44.0)))
+                .unwrap_or(px(24.0));
+            let menu_button = PopoverMenu::new("zed-android-menubar-compact")
+                .menu(move |window, cx| {
+                    let active_focus = window.focused(cx).or_else(|| {
+                        workspace
+                            .read_with(cx, |workspace, cx| {
+                                let pane = workspace.active_pane().read(cx);
+                                pane.active_item()
+                                    .map(|item| item.item_focus_handle(cx))
+                                    .unwrap_or_else(|| pane.focus_handle(cx))
+                            })
+                            .ok()
+                    });
+                    let menus = app_menus(cx);
+                    Some(ContextMenu::build(window, cx, |mut menu_builder, _, _| {
+                        if let Some(focus) = &active_focus {
+                            menu_builder = menu_builder.context(focus.clone());
+                        }
+                        for menu in menus {
+                            let owned = menu.owned();
+                            let focus = active_focus.clone();
+                            menu_builder = menu_builder.submenu(
+                                owned.name.clone(),
+                                move |sub_menu, _window, _cx| {
+                                    add_items(sub_menu, owned.items.clone(), focus.clone())
+                                },
+                            );
+                        }
+                        menu_builder
+                    }))
+                })
+                .trigger(
+                    Button::new("zed-android-menubar-compact-trigger", "Menu")
+                        .start_icon(Icon::new(IconName::Menu).size(IconSize::Small))
+                        .label_size(LabelSize::Small)
+                        .style(ButtonStyle::Subtle),
+                );
+            return h_flex()
+                .w_full()
+                .h(bar_height)
+                .pl(left_pad)
+                .pr(right_pad)
+                .items_center()
+                .bg(cx.theme().colors().title_bar_background)
+                .child(menu_button)
+                .into_any_element();
         }
 
         if let Some(cutout) = center_cutout {
