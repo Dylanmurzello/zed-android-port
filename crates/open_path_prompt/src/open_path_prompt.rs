@@ -45,6 +45,8 @@ pub struct OpenPathDelegate {
         Arc<dyn Fn(&mut Window, &mut Context<Picker<Self>>) -> Option<AnyElement> + 'static>,
     hidden_entries: bool,
     sort_mode: ProjectPanelSortMode,
+    #[cfg(target_os = "android")]
+    last_query: String,
 }
 
 impl OpenPathDelegate {
@@ -225,6 +227,8 @@ impl OpenPathDelegate {
             render_footer: Arc::new(|_, _| None),
             hidden_entries: false,
             sort_mode,
+            #[cfg(target_os = "android")]
+            last_query: String::new(),
         }
     }
 
@@ -232,6 +236,14 @@ impl OpenPathDelegate {
         match self.path_style {
             PathStyle::Unix => "./",
             PathStyle::Windows => ".\\",
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn parent_dir(&self) -> &'static str {
+        match self.path_style {
+            PathStyle::Unix => "../",
+            PathStyle::Windows => "..\\",
         }
     }
 }
@@ -349,6 +361,10 @@ impl PickerDelegate for OpenPathDelegate {
         window: &mut Window,
         cx: &mut Context<Picker<Self>>,
     ) -> Task<()> {
+        #[cfg(target_os = "android")]
+        {
+            self.last_query = query.clone();
+        }
         let lister = &self.lister;
         let input_is_empty = query.is_empty();
         let (dir, suffix) = get_dir_and_suffix(query, self.path_style);
@@ -382,6 +398,8 @@ impl PickerDelegate for OpenPathDelegate {
         let hidden_entries = self.hidden_entries;
         let parent_path_is_root = self.prompt_root == dir;
         let current_dir = self.current_dir();
+        #[cfg(target_os = "android")]
+        let parent_dir = self.parent_dir();
         let sort_mode = self.sort_mode;
         cx.spawn_in(window, async move |this, cx| {
             if let Some(query) = query {
@@ -514,6 +532,32 @@ impl PickerDelegate for OpenPathDelegate {
                     );
                 }
 
+                #[cfg(target_os = "android")]
+                {
+                    let should_prepend_parent_dir = !input_is_empty && !parent_path_is_root;
+                    let parent_dir_in_new_entries = new_entries
+                        .iter()
+                        .any(|entry| entry.path.string == parent_dir);
+                    if should_prepend_parent_dir && !parent_dir_in_new_entries {
+                        let insert_index = usize::from(
+                            new_entries
+                                .first()
+                                .is_some_and(|entry| entry.path.string == current_dir),
+                        );
+                        new_entries.insert(
+                            insert_index,
+                            CandidateInfo {
+                                path: StringMatchCandidate {
+                                    id: max_id + 2,
+                                    string: parent_dir.to_string(),
+                                    char_bag: CharBag::from(parent_dir),
+                                },
+                                is_dir: true,
+                            },
+                        );
+                    }
+                }
+
                 this.update(cx, |this, cx| {
                     this.delegate.selected_index = 0;
                     this.delegate.string_matches = new_entries
@@ -563,6 +607,11 @@ impl PickerDelegate for OpenPathDelegate {
                     {
                         None
                     } else if !suffix.is_empty() && entry.path.string == current_dir {
+                        None
+                    } else if cfg!(target_os = "android")
+                        && !suffix.is_empty()
+                        && matches!(entry.path.string.as_str(), "../" | "..\\")
+                    {
                         None
                     } else {
                         Some(&entry.path)
@@ -645,6 +694,11 @@ impl PickerDelegate for OpenPathDelegate {
         if candidate.path.string.is_empty() || !candidate.is_dir {
             return None;
         }
+        #[cfg(target_os = "android")]
+        if candidate.path.string == self.parent_dir() || candidate.path.string == self.current_dir()
+        {
+            return None;
+        }
         let path_style = self.path_style;
         match &self.directory_state {
             DirectoryState::List { parent_path, .. }
@@ -661,7 +715,7 @@ impl PickerDelegate for OpenPathDelegate {
     fn select_parent(
         &mut self,
         _window: &mut Window,
-        _cx: &mut Context<Picker<Self>>,
+        cx: &mut Context<Picker<Self>>,
     ) -> Option<String> {
         let parent_path = match &self.directory_state {
             DirectoryState::List { parent_path, .. }
@@ -671,20 +725,32 @@ impl PickerDelegate for OpenPathDelegate {
         if parent_path == &self.prompt_root {
             return None;
         }
-        let trimmed = parent_path.trim_end_matches(['/', '\\']);
+        #[cfg(target_os = "android")]
+        let resolved = self.lister.resolve_tilde(parent_path, cx);
+        #[cfg(not(target_os = "android"))]
+        let resolved = {
+            let _ = cx;
+            std::borrow::Cow::Borrowed(parent_path.as_str())
+        };
+        let trimmed = resolved.trim_end_matches(['/', '\\']);
         let (dir, _) = get_dir_and_suffix(trimmed.to_string(), self.path_style);
         Some(dir)
     }
     fn confirm_completion(
         &mut self,
         query: String,
-        _window: &mut Window,
-        _: &mut Context<Picker<Self>>,
+        window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
     ) -> Option<String> {
         let candidate = self.get_entry(self.selected_index)?;
         if candidate.path.string.is_empty() || candidate.path.string == self.current_dir() {
             return None;
         }
+        #[cfg(target_os = "android")]
+        if candidate.path.string == self.parent_dir() {
+            return self.select_parent(window, cx);
+        }
+        let _ = (window, cx);
 
         let path_style = self.path_style;
         Some(
@@ -715,6 +781,40 @@ impl PickerDelegate for OpenPathDelegate {
             })
             .unwrap_or(query),
         )
+    }
+
+    #[cfg(target_os = "android")]
+    fn confirm_update_query(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) -> Option<String> {
+        let candidate = self.get_entry(self.selected_index)?;
+        if candidate.path.string.is_empty() || candidate.path.string == self.current_dir() {
+            return None;
+        }
+        if candidate.path.string == self.parent_dir() {
+            return self.select_parent(window, cx);
+        }
+        let parent_path = match &self.directory_state {
+            DirectoryState::List { parent_path, .. }
+            | DirectoryState::Create { parent_path, .. } => parent_path,
+            DirectoryState::None { .. } => return None,
+        };
+        if candidate.is_dir {
+            return Some(format!(
+                "{}{}{}",
+                parent_path,
+                candidate.path.string,
+                self.path_style.primary_separator()
+            ));
+        }
+        let full_path = format!("{}{}", parent_path, candidate.path.string);
+        if self.last_query != full_path {
+            Some(full_path)
+        } else {
+            None
+        }
     }
 
     fn confirm(&mut self, secondary: bool, window: &mut Window, cx: &mut Context<Picker<Self>>) {
@@ -858,6 +958,10 @@ impl PickerDelegate for OpenPathDelegate {
             .unwrap_or_default();
 
         let is_current_dir_candidate = candidate.path.string == self.current_dir();
+        #[cfg(target_os = "android")]
+        let is_parent_dir_candidate = candidate.path.string == self.parent_dir();
+        #[cfg(not(target_os = "android"))]
+        let is_parent_dir_candidate = false;
 
         let file_icon = maybe!({
             if !settings.file_icons {
@@ -868,6 +972,8 @@ impl PickerDelegate for OpenPathDelegate {
             let icon = if candidate.is_dir {
                 if is_current_dir_candidate {
                     return Some(Icon::new(IconName::ReplyArrowRight).color(Color::Muted));
+                } else if is_parent_dir_candidate {
+                    return Some(Icon::new(IconName::ArrowUp).color(Color::Muted));
                 } else {
                     FileIcons::get_folder_icon(false, path, cx)?
                 }
@@ -881,6 +987,8 @@ impl PickerDelegate for OpenPathDelegate {
             DirectoryState::List { parent_path, .. } => {
                 let (label, indices) = if is_current_dir_candidate {
                     ("open this directory".to_string(), vec![])
+                } else if is_parent_dir_candidate {
+                    ("..".to_string(), vec![])
                 } else if *parent_path == self.prompt_root {
                     match_positions.iter_mut().for_each(|position| {
                         *position += self.prompt_root.len();
@@ -906,7 +1014,9 @@ impl PickerDelegate for OpenPathDelegate {
                 user_input,
                 ..
             } => {
-                let (label, delta) = if *parent_path == self.prompt_root {
+                let (label, delta) = if is_parent_dir_candidate {
+                    ("..".to_string(), 0)
+                } else if *parent_path == self.prompt_root {
                     match_positions.iter_mut().for_each(|position| {
                         *position += self.prompt_root.len();
                     });
@@ -999,14 +1109,25 @@ impl PickerDelegate for OpenPathDelegate {
     }
 
     fn separators_after_indices(&self) -> Vec<usize> {
-        let Some(m) = self.string_matches.first() else {
-            return Vec::new();
-        };
-        if m.string == self.current_dir() {
-            vec![0]
-        } else {
-            Vec::new()
+        let mut last_nav_index = None;
+        for (index, item) in self.string_matches.iter().take(2).enumerate() {
+            let is_nav = item.string == self.current_dir() || {
+                #[cfg(target_os = "android")]
+                {
+                    item.string == self.parent_dir()
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    false
+                }
+            };
+            if is_nav {
+                last_nav_index = Some(index);
+            } else {
+                break;
+            }
         }
+        last_nav_index.into_iter().collect()
     }
 }
 
