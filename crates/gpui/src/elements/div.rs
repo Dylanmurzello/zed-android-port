@@ -3452,7 +3452,8 @@ impl Interactivity {
         if let Some(scroll_offset) = self.scroll_offset.clone() {
             let ongoing_scroll = self.ongoing_scroll.clone();
             let overflow = style.overflow;
-            let allow_concurrent_scroll = style.allow_concurrent_scroll;
+            let allow_concurrent_scroll =
+                style.allow_concurrent_scroll || cfg!(target_os = "android");
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
