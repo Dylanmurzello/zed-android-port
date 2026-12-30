@@ -556,6 +556,16 @@ fn paint_line(
         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
         let mut current_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
         let text_system = cx.text_system().clone();
+        #[cfg(target_os = "android")]
+        let mut dilation = text_system.glyph_dilation_for_color(color);
+        #[cfg(target_os = "android")]
+        let line_content_mask_bounds = window.content_mask().bounds;
+        #[cfg(target_os = "android")]
+        let line_snapped_content_mask = window.snapped_content_mask();
+        #[cfg(target_os = "android")]
+        let line_element_opacity = window.element_opacity();
+        #[cfg(target_os = "android")]
+        let line_scale_factor = window.scale_factor();
         let mut glyph_origin = point(
             aligned_origin_x(
                 origin,
@@ -572,6 +582,9 @@ fn paint_line(
         let mut first_glyph_x = origin.x;
         for (run_ix, run) in layout.runs.iter().enumerate() {
             max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
+            #[cfg(target_os = "android")]
+            let run_subpixel_rendering =
+                window.should_use_subpixel_rendering(run.font_id, layout.font_size);
 
             for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
                 glyph_origin.x += glyph.position.x - prev_glyph_position.x;
@@ -689,6 +702,10 @@ fn paint_line(
 
                         run_end += style_run.len as usize;
                         color = style_run.color;
+                        #[cfg(target_os = "android")]
+                        {
+                            dilation = text_system.glyph_dilation_for_color(color);
+                        }
                     } else {
                         run_end = layout.len;
                         finished_underline = current_underline.take();
@@ -729,8 +746,11 @@ fn paint_line(
                     size: max_glyph_size,
                 };
 
-                let content_mask = window.content_mask();
-                if max_glyph_bounds.intersects(&content_mask.bounds) {
+                #[cfg(target_os = "android")]
+                let intersects_mask = max_glyph_bounds.intersects(&line_content_mask_bounds);
+                #[cfg(not(target_os = "android"))]
+                let intersects_mask = max_glyph_bounds.intersects(&window.content_mask().bounds);
+                if intersects_mask {
                     let vertical_offset = point(px(0.0), glyph.position.y);
                     if glyph.is_emoji {
                         window.paint_emoji(
@@ -740,6 +760,20 @@ fn paint_line(
                             layout.font_size,
                         )?;
                     } else {
+                        #[cfg(target_os = "android")]
+                        window.paint_glyph_cached(
+                            glyph_origin + baseline_offset + vertical_offset,
+                            run.font_id,
+                            glyph.id,
+                            layout.font_size,
+                            color,
+                            line_element_opacity,
+                            line_scale_factor,
+                            run_subpixel_rendering,
+                            dilation,
+                            line_snapped_content_mask,
+                        )?;
+                        #[cfg(not(target_os = "android"))]
                         window.paint_glyph(
                             glyph_origin + baseline_offset + vertical_offset,
                             run.font_id,

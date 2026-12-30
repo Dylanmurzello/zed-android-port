@@ -1341,6 +1341,8 @@ pub struct Window {
     next_virtual_touch_id: u64,
     #[cfg(target_os = "android")]
     android_momentum_scheduled: bool,
+    #[cfg(target_os = "android")]
+    glyph_paint_cache: FxHashMap<RenderGlyphParams, Option<(Point<DevicePixels>, AtlasTile)>>,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
@@ -2508,6 +2510,8 @@ impl Window {
             next_virtual_touch_id: 0,
             #[cfg(target_os = "android")]
             android_momentum_scheduled: false,
+            #[cfg(target_os = "android")]
+            glyph_paint_cache: FxHashMap::default(),
             touch_prediction_enabled: true,
             long_press_timer: None,
             long_press_capture: None,
@@ -3742,7 +3746,7 @@ impl Window {
     }
 
     #[inline]
-    fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
+    pub(crate) fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
         ContentMask {
             bounds: self.cover_bounds(self.content_mask().bounds),
         }
@@ -3941,6 +3945,8 @@ impl Window {
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
         self.next_frame.clear();
+        #[cfg(target_os = "android")]
+        self.glyph_paint_cache.clear();
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -5310,20 +5316,47 @@ impl Window {
     /// This method is only useful if you need to paint a single glyph that has already been shaped.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
-    pub fn paint_glyph(
+    #[cfg(target_os = "android")]
+    fn resolve_glyph_tile(
+        &mut self,
+        params: &RenderGlyphParams,
+    ) -> Result<Option<(Point<DevicePixels>, AtlasTile)>> {
+        if let Some(cached) = self.glyph_paint_cache.get(params) {
+            return Ok(cached.clone());
+        }
+        let raster_bounds = self.text_system().raster_bounds(params)?;
+        let entry = if raster_bounds.is_zero() {
+            None
+        } else {
+            let tile = self
+                .sprite_atlas
+                .get_or_insert_with(params.clone().into(), &mut || {
+                    let (size, bytes) = self.text_system().rasterize_glyph(params)?;
+                    Ok(Some((size, Cow::Owned(bytes))))
+                })?
+                .expect("Callback above only errors or returns Some");
+            Some((raster_bounds.origin, tile))
+        };
+        self.glyph_paint_cache.insert(params.clone(), entry.clone());
+        Ok(entry)
+    }
+
+    #[cfg(target_os = "android")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_glyph_cached(
         &mut self,
         origin: Point<Pixels>,
         font_id: FontId,
         glyph_id: GlyphId,
         font_size: Pixels,
         color: Hsla,
+        element_opacity: f32,
+        scale_factor: f32,
+        subpixel_rendering: bool,
+        dilation: u8,
+        content_mask: ContentMask<ScaledPixels>,
     ) -> Result<()> {
-        self.invalidator.debug_assert_paint();
-
-        let element_opacity = self.element_opacity();
-        let scale_factor = self.scale_factor();
         let glyph_origin = origin.scale(scale_factor);
-
         let quantized_origin = Point::new(
             round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
                 / SUBPIXEL_VARIANTS_X as f32,
@@ -5335,8 +5368,6 @@ impl Window {
             (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
         );
         let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
-        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
-        let dilation = self.text_system().glyph_dilation_for_color(color);
         let params = RenderGlyphParams {
             font_id,
             glyph_id,
@@ -5348,21 +5379,11 @@ impl Window {
             dilation,
         };
 
-        let raster_bounds = self.text_system().raster_bounds(&params)?;
-        if !raster_bounds.is_zero() {
-            let tile = self
-                .sprite_atlas
-                .get_or_insert_with(params.clone().into(), &mut || {
-                    let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
-                    Ok(Some((size, Cow::Owned(bytes))))
-                })?
-                .expect("Callback above only errors or returns Some");
+        if let Some((raster_origin, tile)) = self.resolve_glyph_tile(&params)? {
             let bounds = Bounds {
-                origin: integer_origin + raster_bounds.origin.map(Into::into),
+                origin: integer_origin + raster_origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
             };
-            let content_mask = self.snapped_content_mask();
-
             if subpixel_rendering {
                 self.next_frame.scene.insert_primitive(SubpixelSprite {
                     order: 0,
@@ -5388,7 +5409,103 @@ impl Window {
         Ok(())
     }
 
-    fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
+    pub fn paint_glyph(
+        &mut self,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        color: Hsla,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        let element_opacity = self.element_opacity();
+        let scale_factor = self.scale_factor();
+        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
+        let dilation = self.text_system().glyph_dilation_for_color(color);
+        let content_mask = self.snapped_content_mask();
+        #[cfg(target_os = "android")]
+        {
+            return self.paint_glyph_cached(
+                origin,
+                font_id,
+                glyph_id,
+                font_size,
+                color,
+                element_opacity,
+                scale_factor,
+                subpixel_rendering,
+                dilation,
+                content_mask,
+            );
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let glyph_origin = origin.scale(scale_factor);
+
+            let quantized_origin = Point::new(
+                round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
+                    / SUBPIXEL_VARIANTS_X as f32,
+                round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
+                    / SUBPIXEL_VARIANTS_Y as f32,
+            );
+            let subpixel_variant = Point::new(
+                (quantized_origin.x.fract() * SUBPIXEL_VARIANTS_X as f32) as u8,
+                (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
+            );
+            let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
+            let params = RenderGlyphParams {
+                font_id,
+                glyph_id,
+                font_size,
+                subpixel_variant,
+                scale_factor,
+                is_emoji: false,
+                subpixel_rendering,
+                dilation,
+            };
+
+            let raster_bounds = self.text_system().raster_bounds(&params)?;
+            if !raster_bounds.is_zero() {
+                let tile = self
+                    .sprite_atlas
+                    .get_or_insert_with(params.clone().into(), &mut || {
+                        let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                        Ok(Some((size, Cow::Owned(bytes))))
+                    })?
+                    .expect("Callback above only errors or returns Some");
+                let bounds = Bounds {
+                    origin: integer_origin + raster_bounds.origin.map(Into::into),
+                    size: tile.bounds.size.map(Into::into),
+                };
+
+                if subpixel_rendering {
+                    self.next_frame.scene.insert_primitive(SubpixelSprite {
+                        order: 0,
+                        pad: 0,
+                        bounds,
+                        content_mask,
+                        color: color.opacity(element_opacity),
+                        tile,
+                        transformation: TransformationMatrix::unit(),
+                    });
+                } else {
+                    self.next_frame.scene.insert_primitive(MonochromeSprite {
+                        order: 0,
+                        animation: SpriteAnimationId::NONE,
+                        bounds,
+                        content_mask,
+                        color: color.opacity(element_opacity),
+                        tile,
+                        transformation: TransformationMatrix::unit(),
+                    });
+                }
+            }
+            Ok(())
+        }
+    }
+
+    pub(crate) fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
         // Checked first because it's cheap, while some platforms lock the window to read its
         // background appearance, and this runs for every glyph.
         if !self.platform_window.is_subpixel_rendering_supported() {
@@ -5440,18 +5557,27 @@ impl Window {
             dilation: 0,
         };
 
-        let raster_bounds = self.text_system().raster_bounds(&params)?;
-        if !raster_bounds.is_zero() {
-            let tile = self
-                .sprite_atlas
-                .get_or_insert_with(params.clone().into(), &mut || {
-                    let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
-                    Ok(Some((size, Cow::Owned(bytes))))
-                })?
-                .expect("Callback above only errors or returns Some");
-
+        #[cfg(target_os = "android")]
+        let resolved = self.resolve_glyph_tile(&params)?;
+        #[cfg(not(target_os = "android"))]
+        let resolved = {
+            let raster_bounds = self.text_system().raster_bounds(&params)?;
+            if raster_bounds.is_zero() {
+                None
+            } else {
+                let tile = self
+                    .sprite_atlas
+                    .get_or_insert_with(params.clone().into(), &mut || {
+                        let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                        Ok(Some((size, Cow::Owned(bytes))))
+                    })?
+                    .expect("Callback above only errors or returns Some");
+                Some((raster_bounds.origin, tile))
+            }
+        };
+        if let Some((raster_origin, tile)) = resolved {
             let bounds = Bounds {
-                origin: integer_origin + raster_bounds.origin.map(Into::into),
+                origin: integer_origin + raster_origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
             };
             let content_mask = self.snapped_content_mask();
