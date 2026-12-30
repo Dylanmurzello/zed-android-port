@@ -1,6 +1,7 @@
 package com.zdroid
 
 import android.util.Log
+import android.view.RoundedCorner
 import android.view.View
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -45,6 +46,15 @@ class WindowInsetsReporter(
         private set
 
     private var safeArea: Insets = Insets.NONE
+    private var systemBarTop: Int = 0
+    private var cornerTopLeft: Int = 0
+    private var cornerTopRight: Int = 0
+    private var cornerBottomRight: Int = 0
+    private var cornerBottomLeft: Int = 0
+    private var topCutoutLeft: Int = 0
+    private var topCutoutTop: Int = 0
+    private var topCutoutRight: Int = 0
+    private var topCutoutBottom: Int = 0
     private var multiWindow = false
     private var lastReported: IntArray? = null
 
@@ -114,6 +124,17 @@ class WindowInsetsReporter(
     /// Returns whether the reported insets changed.
     private fun update(insets: WindowInsetsCompat, ime: Int): Boolean {
         safeArea = insets.getInsets(SAFE_AREA)
+        systemBarTop = insets.getInsets(SYSTEM_BARS).top
+        val platformInsets = insets.toWindowInsets()
+        cornerTopLeft = platformInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
+        cornerTopRight = platformInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0
+        cornerBottomRight = platformInsets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0
+        cornerBottomLeft = platformInsets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0
+        val topCutout = platformInsets?.displayCutout?.boundingRectTop
+        topCutoutLeft = topCutout?.left ?: 0
+        topCutoutTop = topCutout?.top ?: 0
+        topCutoutRight = topCutout?.right ?: 0
+        topCutoutBottom = topCutout?.bottom ?: 0
         if (ime != imeBottom) {
             imeBottom = ime
             onImeBottomChanged(ime)
@@ -131,6 +152,15 @@ class WindowInsetsReporter(
             safeArea.bottom,
             obscured,
             if (multiWindow) 1 else 0,
+            systemBarTop,
+            cornerTopLeft,
+            cornerTopRight,
+            cornerBottomRight,
+            cornerBottomLeft,
+            topCutoutLeft,
+            topCutoutTop,
+            topCutoutRight,
+            topCutoutBottom,
         )
         if (values.contentEquals(lastReported)) return false
         lastReported = values
@@ -143,18 +173,30 @@ class WindowInsetsReporter(
             safeArea.bottom,
             obscured,
             multiWindow,
+            systemBarTop,
+            cornerTopLeft,
+            cornerTopRight,
+            cornerBottomRight,
+            cornerBottomLeft,
+            topCutoutLeft,
+            topCutoutTop,
+            topCutoutRight,
+            topCutoutBottom,
         )
         return true
     }
 
     private fun describe(): String =
         "safe area (left, top, right, bottom)=(${safeArea.left}, ${safeArea.top}, " +
-            "${safeArea.right}, ${safeArea.bottom}) ime bottom=$imeBottom " +
-            "obscured bottom=$obscuredBottom multi-window=$multiWindow"
+            "${safeArea.right}, ${safeArea.bottom}) sysTop=$systemBarTop " +
+            "corners=($cornerTopLeft, $cornerTopRight, $cornerBottomRight, $cornerBottomLeft) " +
+            "topCutout=($topCutoutLeft, $topCutoutTop, $topCutoutRight, $topCutoutBottom) " +
+            "ime bottom=$imeBottom obscured bottom=$obscuredBottom multi-window=$multiWindow"
 
     private companion object {
         const val TAG = "zdroid_insets"
         val IME = WindowInsetsCompat.Type.ime()
+        val SYSTEM_BARS = WindowInsetsCompat.Type.systemBars()
         val SAFE_AREA =
             WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
     }

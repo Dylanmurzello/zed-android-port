@@ -52,6 +52,13 @@ internal fun MotionEvent.forwardTo(windowId: Long) {
 /// whole window, and hides the bars until a swipe brings them back, as an editor
 /// on a desktop does.
 internal fun Activity.enterEdgeToEdge() {
+    // Some OEM skins (e.g. MIUI/HyperOS) ignore the manifest-only cutout
+    // attribute and letterbox the window below the camera punch-hole unless
+    // the layout parameter is set on the window itself.
+    window.attributes = window.attributes.apply {
+        layoutInDisplayCutoutMode =
+            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
     WindowCompat.setDecorFitsSystemWindows(window, false)
     WindowInsetsControllerCompat(window, window.decorView).apply {
         hide(WindowInsetsCompat.Type.systemBars())

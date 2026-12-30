@@ -150,7 +150,45 @@ impl Render for StatusBar {
             .w_full()
             .justify_between()
             .gap(DynamicSpacing::Base08.rems(cx))
-            .p(DynamicSpacing::Base04.rems(cx))
+            .map(|el| {
+                #[cfg(target_os = "android")]
+                {
+                    let base_padding = DynamicSpacing::Base04.rems(cx).to_pixels(window.rem_size());
+                    let insets = window.insets();
+                    let owns_left_edge = !(sidebar.open && sidebar.side == SidebarSide::Left);
+                    let owns_right_edge = !(sidebar.open && sidebar.side == SidebarSide::Right);
+                    let left_extra = if owns_left_edge {
+                        insets
+                            .safe_area
+                            .left
+                            .max(gpui::WindowInsets::corner_arc_inset(
+                                insets.corner_radii.bottom_left,
+                                base_padding,
+                            ))
+                    } else {
+                        px(0.0)
+                    };
+                    let right_extra = if owns_right_edge {
+                        insets
+                            .safe_area
+                            .right
+                            .max(gpui::WindowInsets::corner_arc_inset(
+                                insets.corner_radii.bottom_right,
+                                base_padding,
+                            ))
+                    } else {
+                        px(0.0)
+                    };
+                    el.pt(base_padding)
+                        .pb(base_padding + insets.safe_area.bottom)
+                        .pl(base_padding + left_extra)
+                        .pr(base_padding + right_extra)
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    el.p(DynamicSpacing::Base04.rems(cx))
+                }
+            })
             .bg(cx.theme().colors().status_bar_background)
             .map(|el| match window.window_decorations() {
                 Decorations::Server => el,

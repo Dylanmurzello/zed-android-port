@@ -68,9 +68,11 @@ object NativeBridge {
 
     /// Posted by [WindowInsetsReporter] for `MainActivity`
     /// (`MainActivity.PRIMARY_WINDOW_ID`) and each extra window, in physical
-    /// pixels: the `systemBars() | displayCutout()` insets, and how far the
+    /// pixels: the `systemBars() | displayCutout()` insets, how far the
     /// on-screen keyboard and the programming extras row on it reach up
-    /// from the window's bottom edge. Rust lays gpui out above them.
+    /// from the window's bottom edge, the visible corner radii (API 31+),
+    /// the top `systemBars()` inset separately from cutouts, and the top
+    /// display cutout bounding rect (empty when absent).
     /// [inMultiWindowMode] is the Activity's `isInMultiWindowMode`; the
     /// window is full screen while it's false (see [WindowInsetsReporter]).
     /// Handled in `crates/gpui_android/src/insets.rs`.
@@ -82,6 +84,15 @@ object NativeBridge {
         safeAreaBottom: Int,
         obscuredBottom: Int,
         inMultiWindowMode: Boolean,
+        systemBarTop: Int,
+        cornerTopLeft: Int,
+        cornerTopRight: Int,
+        cornerBottomRight: Int,
+        cornerBottomLeft: Int,
+        topCutoutLeft: Int,
+        topCutoutTop: Int,
+        topCutoutRight: Int,
+        topCutoutBottom: Int,
     )
 
     /// MotionEvent fields marshaled into primitive arrays (we can't share

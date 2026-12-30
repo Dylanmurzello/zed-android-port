@@ -199,6 +199,7 @@ impl AndroidWindowState {
 
     fn window_insets(&self) -> WindowInsets {
         let insets = self.insets;
+        let bottom_corners_active = insets.obscured_bottom == 0;
         WindowInsets {
             safe_area: Edges {
                 top: self.to_logical(insets.safe_area_top),
@@ -211,7 +212,20 @@ impl AndroidWindowState {
             // Consumed, as `adjustResize` consumes it: the layout area
             // already ends above the keyboard.
             ime: Edges::default(),
-            corner_radii: Corners::default(),
+            corner_radii: Corners {
+                top_left: self.to_logical(insets.corner_top_left),
+                top_right: self.to_logical(insets.corner_top_right),
+                bottom_right: if bottom_corners_active {
+                    self.to_logical(insets.corner_bottom_right)
+                } else {
+                    Pixels::ZERO
+                },
+                bottom_left: if bottom_corners_active {
+                    self.to_logical(insets.corner_bottom_left)
+                } else {
+                    Pixels::ZERO
+                },
+            },
         }
     }
 }

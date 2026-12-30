@@ -83,6 +83,40 @@ pub fn set_display_dpi(dpi: u32) {
     display::set_display_dpi_override(dpi);
 }
 
+/// Top display cutout bounding rect in logical pixels for the primary window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TopCutout {
+    pub left: gpui::Pixels,
+    pub top: gpui::Pixels,
+    pub right: gpui::Pixels,
+    pub bottom: gpui::Pixels,
+}
+
+/// Returns the primary window's top display cutout in logical pixels, if any.
+pub fn primary_top_cutout(scale_factor: f32) -> Option<TopCutout> {
+    let reported = insets::reported(insets::PRIMARY_WINDOW_ID);
+    if reported.top_cutout_right <= reported.top_cutout_left
+        || reported.top_cutout_bottom <= reported.top_cutout_top
+    {
+        return None;
+    }
+    let scale = scale_factor.max(0.5);
+    Some(TopCutout {
+        left: gpui::px(reported.top_cutout_left as f32 / scale),
+        top: gpui::px(reported.top_cutout_top as f32 / scale),
+        right: gpui::px(reported.top_cutout_right as f32 / scale),
+        bottom: gpui::px(reported.top_cutout_bottom as f32 / scale),
+    })
+}
+
+/// Returns the primary window's top `systemBars()` inset (excluding cutouts)
+/// in logical pixels — non-zero in split screen where Android keeps the status
+/// bar visible above the app.
+pub fn primary_system_bar_top(scale_factor: f32) -> gpui::Pixels {
+    let reported = insets::reported(insets::PRIMARY_WINDOW_ID);
+    gpui::px(reported.system_bar_top.max(0) as f32 / scale_factor.max(0.5))
+}
+
 /// Whether the on-screen keyboard is showing, as Kotlin last reported it
 /// (or as just requested, until Kotlin confirms).
 pub fn soft_keyboard_visible() -> bool {

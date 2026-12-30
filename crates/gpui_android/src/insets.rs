@@ -26,6 +26,19 @@ pub(crate) struct PhysicalInsets {
     /// system bars, which Android allows outside multi-window mode, so the
     /// window is full screen while this is false (`WindowInsetsReporter.kt`).
     pub(crate) in_multi_window_mode: bool,
+    /// Top inset from `WindowInsets.Type.systemBars()` alone (status bar in
+    /// split screen), excluding display cutouts.
+    pub(crate) system_bar_top: i32,
+    /// Visible window corner radii in physical pixels (API 31+).
+    pub(crate) corner_top_left: i32,
+    pub(crate) corner_top_right: i32,
+    pub(crate) corner_bottom_right: i32,
+    pub(crate) corner_bottom_left: i32,
+    /// Top `DisplayCutout.boundingRectTop` in physical pixels (all zero if none).
+    pub(crate) top_cutout_left: i32,
+    pub(crate) top_cutout_top: i32,
+    pub(crate) top_cutout_right: i32,
+    pub(crate) top_cutout_bottom: i32,
 }
 
 /// The main window's id on the JNI bridge, `MainActivity.PRIMARY_WINDOW_ID`. Extra
@@ -74,6 +87,15 @@ pub extern "system" fn Java_com_zdroid_NativeBridge_nativeOnWindowInsetsChanged<
     safe_area_bottom: i32,
     obscured_bottom: i32,
     in_multi_window_mode: jni::sys::jboolean,
+    system_bar_top: i32,
+    corner_top_left: i32,
+    corner_top_right: i32,
+    corner_bottom_right: i32,
+    corner_bottom_left: i32,
+    top_cutout_left: i32,
+    top_cutout_top: i32,
+    top_cutout_right: i32,
+    top_cutout_bottom: i32,
 ) {
     let insets = PhysicalInsets {
         safe_area_left,
@@ -82,6 +104,15 @@ pub extern "system" fn Java_com_zdroid_NativeBridge_nativeOnWindowInsetsChanged<
         safe_area_bottom,
         obscured_bottom,
         in_multi_window_mode: in_multi_window_mode != 0,
+        system_bar_top,
+        corner_top_left,
+        corner_top_right,
+        corner_bottom_right,
+        corner_bottom_left,
+        top_cutout_left,
+        top_cutout_top,
+        top_cutout_right,
+        top_cutout_bottom,
     };
     reported_insets().insert(window_id as u64, insets);
     CHANGED.store(true, Ordering::Release);
