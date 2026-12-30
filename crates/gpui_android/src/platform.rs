@@ -109,6 +109,21 @@ thread_local! {
 /// run of frames; after a longer gap it follows an idle pause.
 const FRAME_RUN_GAP: Duration = Duration::from_millis(50);
 
+static BACK_PRESSES: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zdroid_NativeBridge_nativeOnBackPressed<'local>(
+    _env: jni::JNIEnv<'local>,
+    _bridge: jni::objects::JObject<'local>,
+    window_id: i64,
+) {
+    BACK_PRESSES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(window_id as u64);
+    wake_run_loop();
+}
+
 pub(crate) fn wake_run_loop() {
     if let Some(waker) = RUN_LOOP_WAKER
         .lock()
@@ -720,6 +735,27 @@ impl AndroidPlatform {
     }
 
     /// Hands each window the insets its Activity last reported.
+    fn drain_back_presses(&self) {
+        let presses: Vec<u64> = BACK_PRESSES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        for window_id in presses {
+            let target = {
+                let common = self.common.borrow();
+                if window_id == crate::insets::PRIMARY_WINDOW_ID {
+                    common.window.clone()
+                } else {
+                    common.extra_windows.get(&window_id).cloned()
+                }
+            };
+            if let Some(window_ptr) = target {
+                window_ptr.handle_back_pressed();
+            }
+        }
+    }
+
     fn apply_window_insets(&self) {
         if !crate::insets::take_changed() {
             return;
@@ -1618,6 +1654,7 @@ impl Platform for AndroidPlatform {
 
             self.apply_window_insets();
             self.apply_display_dpi();
+            self.drain_back_presses();
 
             // Drain JNI-side IME events (commit/composition/key/delete
             // delivered by `ZdroidInputConnection` on Android's UI

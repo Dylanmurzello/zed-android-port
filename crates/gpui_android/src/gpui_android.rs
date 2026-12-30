@@ -117,6 +117,17 @@ pub fn primary_system_bar_top(scale_factor: f32) -> gpui::Pixels {
     gpui::px(reported.system_bar_top.max(0) as f32 / scale_factor.max(0.5))
 }
 
+/// Moves the main Android task to the background without terminating the
+/// process, keeping terminals and language servers alive.
+pub fn move_to_background() {
+    let Ok(app) = android_app() else {
+        return;
+    };
+    if let Err(error) = jni_env::call_window_method(app, None, "moveToBackground", "()V", &[]) {
+        log::warn!("move_to_background failed: {error:#}");
+    }
+}
+
 /// Whether the on-screen keyboard is showing, as Kotlin last reported it
 /// (or as just requested, until Kotlin confirms).
 pub fn soft_keyboard_visible() -> bool {

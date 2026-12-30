@@ -8978,6 +8978,13 @@ impl Workspace {
         self.modal_layer.read(cx).has_active_modal()
     }
 
+    #[cfg(target_os = "android")]
+    pub fn active_modal_contains_focus(&self, window: &Window, cx: &App) -> bool {
+        self.modal_layer
+            .read(cx)
+            .active_modal_contains_focus(window, cx)
+    }
+
     pub fn active_modal<V: ManagedView + 'static>(&self, cx: &App) -> Option<Entity<V>> {
         self.modal_layer.read(cx).active_modal()
     }

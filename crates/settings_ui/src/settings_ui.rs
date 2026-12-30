@@ -2080,6 +2080,36 @@ impl SettingsWindow {
             editor.focus_handle(cx).focus(window, cx);
         });
 
+        #[cfg(target_os = "android")]
+        {
+            let weak_settings = cx.entity().downgrade();
+            window.on_system_back(cx, move |window, cx| {
+                if window.dispatch_action_handled(&menu::Cancel, cx) {
+                    return;
+                }
+                let mut handled = false;
+                if let Ok(did_handle) = weak_settings.update(cx, |settings, cx| {
+                    if !settings.sub_page_stack.is_empty() {
+                        settings.pop_sub_page(window, cx);
+                        return true;
+                    }
+                    if window.viewport_size().width < COMPACT_WIDTH_BREAKPOINT
+                        && !settings.compact_show_nav
+                    {
+                        settings.compact_show_nav = true;
+                        cx.notify();
+                        return true;
+                    }
+                    false
+                }) {
+                    handled = did_handle;
+                }
+                if !handled {
+                    window.remove_window();
+                }
+            });
+        }
+
         this
     }
 

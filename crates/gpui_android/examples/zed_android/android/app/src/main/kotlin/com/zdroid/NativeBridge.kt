@@ -235,4 +235,9 @@ object NativeBridge {
     /// opened with Zdroid. Implemented in `gpui_android::open_files`, which
     /// queues it until the editor opens it.
     external fun nativeOpenUrl(url: String)
+
+    /// Called when the user triggers the system back button or back gesture
+    /// on the given window (`MainActivity.PRIMARY_WINDOW_ID` or an extra
+    /// window's id).
+    external fun nativeOnBackPressed(windowId: Long)
 }

@@ -892,6 +892,56 @@ fn boot(
     theme_settings::init(theme::LoadThemes::All(Box::new(assets::Assets)), cx);
     editor::init(cx);
     android_input::keep_cursor_on_screen_when_window_shrinks(cx);
+    cx.observe_new(|_: &mut workspace::Workspace, window, cx| {
+        let Some(window) = window else {
+            return;
+        };
+        let fallback_workspace = cx.entity().downgrade();
+        window.on_system_back(cx, move |window, cx| {
+            let active_workspace = window
+                .root::<MultiWorkspace>()
+                .flatten()
+                .map(|multi_workspace| multi_workspace.read(cx).workspace().clone())
+                .or_else(|| fallback_workspace.upgrade());
+            let (has_modal, modal_focused) = active_workspace
+                .as_ref()
+                .map(|workspace| {
+                    let has_modal = workspace
+                        .update(cx, |workspace, cx| workspace.has_active_modal(window, cx));
+                    let modal_focused = has_modal
+                        && workspace
+                            .read(cx)
+                            .active_modal_contains_focus(window, cx);
+                    (has_modal, modal_focused)
+                })
+                .unwrap_or((false, false));
+
+            if has_modal && !modal_focused {
+                info!("zed_android: system back closing unfocused modal");
+                if let Some(workspace) = active_workspace {
+                    workspace.update(cx, |workspace, cx| workspace.hide_modal(window, cx));
+                }
+                return;
+            }
+
+            let handled = window.dispatch_action_handled(&menu::Cancel, cx);
+            info!(
+                "zed_android: system back has_modal={has_modal} modal_focused={modal_focused} handled={handled} focused={:?}",
+                window.focused(cx)
+            );
+            if handled {
+                return;
+            }
+            if has_modal {
+                if let Some(workspace) = active_workspace {
+                    workspace.update(cx, |workspace, cx| workspace.hide_modal(window, cx));
+                }
+                return;
+            }
+            gpui_android::move_to_background();
+        });
+    })
+    .detach();
 
     cx.set_global(onboarding::AndroidBasicsSections(vec![
         android_input::render_onboarding_section,

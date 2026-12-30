@@ -72,6 +72,7 @@ pub(crate) struct Callbacks {
     pub(crate) appearance_changed: Option<Box<dyn FnMut()>>,
     pub(crate) visibility_change: Option<Box<dyn FnMut(WindowVisibility)>>,
     pub(crate) insets_changed: Option<Box<dyn FnMut(WindowInsets)>>,
+    pub(crate) back_handler: Option<Box<dyn FnMut()>>,
 }
 
 pub(crate) struct AndroidWindowState {
@@ -502,6 +503,33 @@ impl AndroidWindowStatePtr {
             let window_insets = self.state.borrow().window_insets();
             callback(window_insets);
             self.callbacks.borrow_mut().insets_changed = Some(callback);
+        }
+    }
+
+    /// Handles a system back press/gesture for this window.
+    pub(crate) fn handle_back_pressed(&self) {
+        if crate::ime::soft_keyboard_visible() {
+            let (extra_window_id, android_app) = {
+                let state = self.state.borrow();
+                (state.extra_window_id, state.android_app.clone())
+            };
+            crate::ime::request_keyboard(&android_app, extra_window_id, false);
+            return;
+        }
+        let callback = self.callbacks.borrow_mut().back_handler.take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.callbacks.borrow_mut().back_handler = Some(callback);
+            return;
+        }
+        let (extra_window_id, android_app) = {
+            let state = self.state.borrow();
+            (state.extra_window_id, state.android_app.clone())
+        };
+        if let Some(window_id) = extra_window_id {
+            crate::multi_window::finish_extra_activity(&android_app, window_id);
+        } else {
+            crate::move_to_background();
         }
     }
 
@@ -973,6 +1001,12 @@ impl PlatformWindow for AndroidWindow {
     fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {
         self.ptr.callbacks.borrow_mut().insets_changed = Some(callback);
     }
+
+    fn set_back_handler(&self, callback: Box<dyn FnMut()>) {
+        self.ptr.callbacks.borrow_mut().back_handler = Some(callback);
+    }
+
+    fn set_back_enabled(&self, _enabled: bool) {}
 
     fn show_soft_keyboard(&self) {
         self.request_soft_keyboard(true);

@@ -274,6 +274,13 @@ impl ModalLayer {
     pub fn has_active_modal(&self) -> bool {
         self.active_modal.is_some()
     }
+
+    #[cfg(target_os = "android")]
+    pub fn active_modal_contains_focus(&self, window: &Window, cx: &App) -> bool {
+        self.active_modal
+            .as_ref()
+            .is_some_and(|active_modal| active_modal.focus_handle.contains_focused(window, cx))
+    }
 }
 
 impl Render for ModalLayer {

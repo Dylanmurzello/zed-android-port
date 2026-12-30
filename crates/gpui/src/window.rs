@@ -7914,6 +7914,16 @@ impl Window {
         }
     }
 
+    /// Dispatches `action` synchronously to the focused node and returns
+    /// whether a handler stopped propagation (handled it).
+    #[cfg(target_os = "android")]
+    pub fn dispatch_action_handled(&mut self, action: &dyn Action, cx: &mut App) -> bool {
+        let focus_id = self.focused(cx).map(|handle| handle.id);
+        let node_id = self.focus_node_id_in_rendered_frame(focus_id);
+        self.dispatch_action_on_node(node_id, action, cx);
+        !cx.propagate_event
+    }
+
     /// Register a callback that can interrupt the closing of the current window based the returned boolean.
     /// If the callback returns false, the window won't be closed.
     pub fn on_window_should_close(
@@ -7925,6 +7935,27 @@ impl Window {
         self.platform_window.on_should_close(Box::new(move || {
             cx.update(|window, cx| f(window, cx)).unwrap_or(true)
         }))
+    }
+
+    /// Registers a handler invoked when the system back button or gesture fires
+    /// on Android.
+    #[cfg(target_os = "android")]
+    pub fn on_system_back(
+        &self,
+        cx: &App,
+        mut handler: impl FnMut(&mut Window, &mut App) + 'static,
+    ) {
+        let mut cx = self.to_async(cx);
+        self.platform_window.set_back_handler(Box::new(move || {
+            cx.update(|window, cx| handler(window, cx))
+                .with_context(|| {
+                    format!(
+                        "handling system back for window {:?}",
+                        cx.window_handle().window_id()
+                    )
+                })
+                .log_err();
+        }));
     }
 
     /// Register an action listener on this node for the next frame. The type of action

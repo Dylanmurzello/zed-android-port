@@ -3387,14 +3387,27 @@ impl Sidebar {
             if self.selection.is_some() {
                 self.focus_handle.focus(window, cx);
                 cx.notify();
+                return;
             }
+            #[cfg(target_os = "android")]
+            {
+                cx.propagate();
+                return;
+            }
+            #[cfg(not(target_os = "android"))]
             return;
         }
 
         if self.reset_filter_editor_text(window, cx) {
             self.update_entries(cx);
         } else {
+            #[cfg(target_os = "android")]
+            if self.selection.is_none() {
+                cx.propagate();
+                return;
+            }
             self.selection = None;
+            #[cfg(not(target_os = "android"))]
             self.filter_editor.focus_handle(cx).focus(window, cx);
             cx.notify();
         }
