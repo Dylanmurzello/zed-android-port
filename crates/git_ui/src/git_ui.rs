@@ -520,7 +520,7 @@ impl Focusable for RenameBranchModal {
 }
 
 impl Render for RenameBranchModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let new_name = normalize_branch_name(&self.editor.read(cx).text(cx));
         v_flex()
             .key_context("RenameBranchModal")
@@ -528,6 +528,9 @@ impl Render for RenameBranchModal {
             .on_action(cx.listener(Self::confirm))
             .elevation_2(cx)
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .child(
                 h_flex()
                     .px_3()
@@ -645,7 +648,7 @@ impl Focusable for CreateTagModal {
 }
 
 impl Render for CreateTagModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = format!("Create Tag at {}", self.tag_target_commit_label());
         v_flex()
             .key_context("CreateTagModal")
@@ -653,6 +656,9 @@ impl Render for CreateTagModal {
             .on_action(cx.listener(Self::confirm))
             .elevation_2(cx)
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .child(
                 h_flex()
                     .px_3()
@@ -889,7 +895,7 @@ impl Focusable for RefPickerModal {
 }
 
 impl Render for RefPickerModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_commit_details = self.commit_details.is_some();
         let commit_preview = self.commit_details.as_ref().map(|details| {
             let commit_time = OffsetDateTime::from_unix_timestamp(details.commit_timestamp)
@@ -932,6 +938,9 @@ impl Render for RefPickerModal {
             .on_action(cx.listener(Self::confirm))
             .elevation_2(cx)
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .child(
                 h_flex()
                     .px_3()
@@ -1467,10 +1476,13 @@ impl Focusable for GitCloneModal {
 }
 
 impl Render for GitCloneModal {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .elevation_3(cx)
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .flex_1()
             .overflow_hidden()
             .child(

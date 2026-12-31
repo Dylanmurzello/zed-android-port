@@ -432,7 +432,7 @@ impl Focusable for ThreadImportModal {
 impl ModalView for ThreadImportModal {}
 
 impl Render for ThreadImportModal {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_agents = !self.agent_entries.is_empty();
         let disabled_import_thread =
             self.is_importing || !has_agents || !self.has_checked_selectable_agent();
@@ -555,6 +555,9 @@ impl Render for ThreadImportModal {
             .id("thread-import-modal")
             .key_context("ThreadImportModal")
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .elevation_3(cx)
             .overflow_hidden()
             .track_focus(&self.focus_handle)

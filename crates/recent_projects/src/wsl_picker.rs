@@ -283,12 +283,15 @@ impl Focusable for WslOpenModal {
 impl EventEmitter<DismissEvent> for WslOpenModal {}
 
 impl Render for WslOpenModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl ui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl ui::IntoElement {
         div()
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
             .on_action(cx.listener(Self::cancel))
             .elevation_3(cx)
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .flex_1()
             .overflow_hidden()
             .child(self.picker.clone())

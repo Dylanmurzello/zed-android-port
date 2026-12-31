@@ -144,7 +144,7 @@ impl DisconnectedOverlay {
 }
 
 impl Render for DisconnectedOverlay {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let can_reconnect = matches!(self.host, Host::RemoteServerProject(..));
 
         let message = match &self.host {
@@ -178,6 +178,9 @@ impl Render for DisconnectedOverlay {
             .on_action(cx.listener(Self::cancel))
             .occlude()
             .w(rems(24.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .max_h(rems(40.))
             .child(
                 Modal::new("disconnected", None)

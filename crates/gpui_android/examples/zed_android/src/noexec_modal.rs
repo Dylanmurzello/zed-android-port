@@ -199,6 +199,7 @@ impl Render for NoexecMoveModal {
                     .child(
                         h_flex()
                             .pl_5()
+                            .min_w_0()
                             .child(Label::new(path_label).color(Color::Muted)),
                     ),
             )
@@ -252,6 +253,7 @@ impl Render for NoexecMoveModal {
                     .pb_3()
                     .gap_1()
                     .justify_end()
+                    .flex_wrap()
                     .child(
                         Button::new("noexec-cancel", "Cancel")
                             .key_binding(

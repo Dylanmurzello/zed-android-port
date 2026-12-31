@@ -1392,6 +1392,9 @@ trait StatefulModal: ModalView + EventEmitter<DismissEvent> + Render {
         div()
             .elevation_3(cx)
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .key_context("ContainerModal")
             .on_action(cx.listener(Self::dismiss))
             .child(element)

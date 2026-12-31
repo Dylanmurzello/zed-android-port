@@ -284,7 +284,7 @@ impl ModalLayer {
 }
 
 impl Render for ModalLayer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(active_modal) = &self.active_modal else {
             return div().into_any_element();
         };
@@ -314,6 +314,9 @@ impl Render for ModalLayer {
                     .child(
                         h_flex()
                             .occlude()
+                            .when(cfg!(target_os = "android"), |this| {
+                                this.max_w(window.viewport_size().width * 0.95)
+                            })
                             .child(active_modal.modal.view())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();

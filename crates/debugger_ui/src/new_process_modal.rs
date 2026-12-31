@@ -297,6 +297,9 @@ impl NewProcessModal {
             }),
             NewProcessMode::Debug => v_flex()
                 .w(rems(34.))
+                .when(cfg!(target_os = "android"), |this| {
+                    this.max_w(window.viewport_size().width * 0.95)
+                })
                 .child(self.debug_picker.clone())
                 .into_any_element(),
         }
@@ -576,6 +579,9 @@ impl Render for NewProcessModal {
             })
             .size_full()
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .elevation_3(cx)
             .overflow_hidden()
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| {
