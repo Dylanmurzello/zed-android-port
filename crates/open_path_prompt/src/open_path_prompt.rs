@@ -316,11 +316,16 @@ impl OpenPathPrompt {
     ) {
         workspace.toggle_modal(window, cx, |window, cx| {
             let mut query = delegate.lister.default_query(cx);
-            let picker = Picker::uniform_list(delegate.show_hidden(), window, cx);
+            let mut picker = Picker::uniform_list(delegate.show_hidden(), window, cx);
             if let Some(suggested_name) = suggested_name {
                 query.push_str(&suggested_name);
             }
             picker.set_query(&query, window, cx);
+            // `toggle_modal` runs inside `cx.new`, so the editor's `BufferEdited`
+            // listener can't update `Picker` yet; run `update_matches` directly
+            // so the initial listing matches `query` instead of `Picker::new`'s `""`.
+            #[cfg(target_os = "android")]
+            picker.update_matches(query, window, cx);
             picker
         });
     }
@@ -397,6 +402,8 @@ impl PickerDelegate for OpenPathDelegate {
         let cancel_flag = self.cancel_flag.clone();
         let hidden_entries = self.hidden_entries;
         let parent_path_is_root = self.prompt_root == dir;
+        #[cfg(target_os = "android")]
+        let is_local = lister.is_local(cx);
         let current_dir = self.current_dir();
         #[cfg(target_os = "android")]
         let parent_dir = self.parent_dir();
@@ -407,6 +414,27 @@ impl PickerDelegate for OpenPathDelegate {
                 if cancel_flag.load(atomic::Ordering::Acquire) {
                     return;
                 }
+
+                // Android 14 SELinux blocks `read_dir("/")` for untrusted apps even when
+                // top-level paths like `/sdcard` are readable with All files access.
+                #[cfg(target_os = "android")]
+                let paths = match paths {
+                    Err(error) if is_local && parent_path_is_root => {
+                        let fallback_entries = cx
+                            .background_executor()
+                            .spawn(async move { android_accessible_root_entries() })
+                            .await;
+                        if cancel_flag.load(atomic::Ordering::Acquire) {
+                            return;
+                        }
+                        if fallback_entries.is_empty() {
+                            Err(error)
+                        } else {
+                            Ok(fallback_entries)
+                        }
+                    }
+                    other => other,
+                };
 
                 if this
                     .update(cx, |this, _| {
@@ -492,6 +520,25 @@ impl PickerDelegate for OpenPathDelegate {
                 return;
             };
 
+            #[cfg(target_os = "android")]
+            if this
+                .read_with(cx, |picker, _| {
+                    matches!(
+                        picker.delegate.directory_state,
+                        DirectoryState::List { error: Some(_), .. }
+                    )
+                })
+                .unwrap_or(false)
+            {
+                this.update(cx, |this, cx| {
+                    this.delegate.selected_index = 0;
+                    this.delegate.string_matches.clear();
+                    cx.notify();
+                })
+                .ok();
+                return;
+            }
+
             if !hidden_entries {
                 new_entries.retain(|entry| !entry.path.string.starts_with('.'));
             }
@@ -506,6 +553,16 @@ impl PickerDelegate for OpenPathDelegate {
                 let should_prepend_with_current_dir = this
                     .read_with(cx, |picker, _| {
                         !input_is_empty
+                            && {
+                                #[cfg(target_os = "android")]
+                                {
+                                    !(parent_path_is_root && !is_local)
+                                }
+                                #[cfg(not(target_os = "android"))]
+                                {
+                                    true
+                                }
+                            }
                             && match &picker.delegate.directory_state {
                                 DirectoryState::List { error, .. } => error.is_none(),
                                 DirectoryState::Create { .. } => false,
@@ -839,6 +896,10 @@ impl PickerDelegate for OpenPathDelegate {
                             &candidate.path.string,
                         ))
                     };
+                #[cfg(target_os = "android")]
+                if !self.lister.is_local(cx) && confirmed_path == Path::new(&self.prompt_root) {
+                    return;
+                }
                 if let Some(on_confirm) = self.on_confirm.take() {
                     on_confirm(Some(OpenPathPromptResult {
                         paths: vec![confirmed_path],
@@ -1131,17 +1192,35 @@ impl PickerDelegate for OpenPathDelegate {
     }
 }
 
+#[cfg(target_os = "android")]
+fn android_accessible_root_entries() -> Vec<DirectoryItem> {
+    const CANDIDATE_ROOTS: &[&str] = &["sdcard", "storage", "system", "product", "vendor", "mnt"];
+    CANDIDATE_ROOTS
+        .iter()
+        .filter_map(|name| {
+            let path = Path::new("/").join(name);
+            std::fs::read_dir(&path).ok().map(|_| DirectoryItem {
+                path: PathBuf::from(name),
+                is_dir: true,
+            })
+        })
+        .collect()
+}
+
 fn path_candidates(
     parent_path_is_root: bool,
     mut children: Vec<DirectoryItem>,
     sort_mode: ProjectPanelSortMode,
 ) -> Vec<CandidateInfo> {
+    #[cfg(not(target_os = "android"))]
     if parent_path_is_root {
         children.push(DirectoryItem {
             is_dir: true,
             path: PathBuf::default(),
         });
     }
+    #[cfg(target_os = "android")]
+    let _ = parent_path_is_root;
 
     children.sort_by(|a, b| {
         let (a_is_file, b_is_file) = match sort_mode {

@@ -607,7 +607,11 @@ impl<D: PickerDelegate> Picker<D> {
         // standard max height it shrinks below when there's little content.
         // Showing a preview expands it to the larger "telescope" size (see
         // `default_shape_for_layout`).
-        let default_shape = shape::Centered::simple();
+        let mut default_shape = shape::Centered::simple();
+        #[cfg(target_os = "android")]
+        if window.viewport_size().width < px(600.0) {
+            default_shape.width = RelativeWidth::viewport(0.95);
+        }
         let initial_layout = preview
             .as_ref()
             .map(|p| p.layout)
@@ -618,6 +622,10 @@ impl<D: PickerDelegate> Picker<D> {
         // keep the standard per-pane minimums.
         if !has_preview && let Some(width) = default_shape.width.as_rems() {
             size_bounds.min_results.width = width;
+        }
+        #[cfg(target_os = "android")]
+        if window.viewport_size().width < px(600.0) {
+            size_bounds.min_results.width = Rems(0.0);
         }
         let mut this = Self {
             delegate,

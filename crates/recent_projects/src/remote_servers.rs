@@ -392,10 +392,26 @@ impl ProjectPicker {
     ) -> Entity<Self> {
         let (tx, rx) = oneshot::channel();
         let lister = project::DirectoryLister::Project(project.clone());
+        #[cfg(target_os = "android")]
+        let path_style = lister.path_style(cx);
         let delegate = open_path_prompt::OpenPathDelegate::new(tx, lister, false, cx).show_hidden();
 
         let picker = cx.new(|cx| {
-            let picker = Picker::uniform_list(delegate, window, cx).embedded();
+            #[allow(unused_mut)]
+            let mut picker = Picker::uniform_list(delegate, window, cx).embedded();
+            #[cfg(target_os = "android")]
+            {
+                let mut query = home_dir.to_string();
+                if !query.ends_with(path_style.separators_ch()) {
+                    query.push_str(path_style.primary_separator());
+                }
+                picker.set_query(&query, window, cx);
+                // `cx.new` prevents `BufferEdited` from updating `Picker` during
+                // construction, which otherwise left `Picker::new`'s `""` (`"/"`)
+                // listing showing with no `..` entry.
+                picker.update_matches(query, window, cx);
+            }
+            #[cfg(not(target_os = "android"))]
             picker.set_query(&home_dir.to_string(), window, cx);
             picker
         });
@@ -3076,6 +3092,9 @@ impl Render for RemoteServerProjects {
         div()
             .elevation_3(cx)
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .key_context("RemoteServerModal")
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::confirm))

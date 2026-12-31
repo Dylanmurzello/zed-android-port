@@ -114,7 +114,14 @@ impl<D: PickerDelegate> Picker<D> {
                     .px_2p5()
                     .flex_none()
                     .overflow_hidden()
-                    .child(div().flex_1().child(editor.render(window, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .when(cfg!(target_os = "android"), |this| {
+                                this.min_w_0().overflow_hidden()
+                            })
+                            .child(editor.render(window, cx)),
+                    )
                     .children(self.delegate.searchbar_trailer(window, cx))
                     .when(self.delegate.supports_multi_select(), |this| {
                         this.child(self.render_multi_select_toggle(cx))

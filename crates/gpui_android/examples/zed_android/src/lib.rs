@@ -1581,8 +1581,9 @@ fn show_path_prompt(path_prompt: gpui_android::PathPrompt, cx: &mut App) {
                         cx,
                     )
                     .show_hidden();
-                    let picker = Picker::uniform_list(delegate, window, cx);
+                    let mut picker = Picker::uniform_list(delegate, window, cx);
                     picker.set_query(&query, window, cx);
+                    picker.update_matches(query, window, cx);
                     picker
                 });
             });
