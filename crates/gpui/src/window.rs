@@ -753,6 +753,15 @@ pub(crate) struct CursorStyleRequest {
 }
 
 #[cfg(target_os = "android")]
+static ANDROID_TOUCH_HOVER_DELAY_MS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(500);
+
+#[cfg(target_os = "android")]
+pub fn set_android_touch_hover_delay_ms(delay_ms: u32) {
+    ANDROID_TOUCH_HOVER_DELAY_MS.store(delay_ms.min(5000), std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(target_os = "android")]
 struct AndroidTouchGroup {
     virtual_id: TouchId,
     recognizer: TouchGestureRecognizer,
@@ -1341,6 +1350,8 @@ pub struct Window {
     next_virtual_touch_id: u64,
     #[cfg(target_os = "android")]
     android_momentum_scheduled: bool,
+    #[cfg(target_os = "android")]
+    touch_hover_timer: Option<Task<()>>,
     #[cfg(target_os = "android")]
     glyph_paint_cache: FxHashMap<RenderGlyphParams, Option<(Point<DevicePixels>, AtlasTile)>>,
     touch_prediction_enabled: bool,
@@ -2510,6 +2521,8 @@ impl Window {
             next_virtual_touch_id: 0,
             #[cfg(target_os = "android")]
             android_momentum_scheduled: false,
+            #[cfg(target_os = "android")]
+            touch_hover_timer: None,
             #[cfg(target_os = "android")]
             glyph_paint_cache: FxHashMap::default(),
             touch_prediction_enabled: true,
@@ -6282,16 +6295,22 @@ impl Window {
             // Track the mouse position with our own state, since accessing the platform
             // API for the mouse position can only occur on the main thread.
             PlatformInput::MouseMove(mouse_move) => {
+                #[cfg(target_os = "android")]
+                self.touch_hover_timer.take();
                 self.mouse_position = mouse_move.position;
                 self.modifiers = mouse_move.modifiers;
                 PlatformInput::MouseMove(mouse_move)
             }
             PlatformInput::MouseDown(mouse_down) => {
+                #[cfg(target_os = "android")]
+                self.touch_hover_timer.take();
                 self.mouse_position = mouse_down.position;
                 self.modifiers = mouse_down.modifiers;
                 PlatformInput::MouseDown(mouse_down)
             }
             PlatformInput::MouseUp(mouse_up) => {
+                #[cfg(target_os = "android")]
+                self.touch_hover_timer.take();
                 self.mouse_position = mouse_up.position;
                 self.modifiers = mouse_up.modifiers;
                 PlatformInput::MouseUp(mouse_up)
@@ -6309,6 +6328,8 @@ impl Window {
                 PlatformInput::ModifiersChanged(modifiers_changed)
             }
             PlatformInput::Scroll(scroll_wheel) => {
+                #[cfg(target_os = "android")]
+                self.touch_hover_timer.take();
                 self.mouse_position = scroll_wheel.position;
                 self.modifiers = scroll_wheel.modifiers;
                 PlatformInput::Scroll(scroll_wheel)
@@ -6634,8 +6655,10 @@ impl Window {
                 if pending_long_press {
                     self.schedule_android_long_press_timer(virtual_id, cx);
                 }
+                self.touch_hover_timer.take();
             }
             crate::TouchPhase::Moved => {
+                self.touch_hover_timer.take();
                 let Some(group_index) = self
                     .android_touch_groups
                     .iter()
@@ -6713,6 +6736,16 @@ impl Window {
                     }
                 }
                 self.prune_idle_android_touch_groups();
+                if event.phase == crate::TouchPhase::Ended
+                    && self
+                        .android_touch_groups
+                        .iter()
+                        .all(|group| group.fingers.is_empty())
+                {
+                    self.schedule_android_touch_hover_timer(event.position, cx);
+                } else if event.phase == crate::TouchPhase::Cancelled {
+                    self.touch_hover_timer.take();
+                }
             }
         }
         if tapped && self.invalidator.is_dirty() {
@@ -6840,6 +6873,45 @@ impl Window {
                 }
             }
         }
+    }
+
+    #[cfg(target_os = "android")]
+    fn schedule_android_touch_hover_timer(&mut self, position: Point<Pixels>, cx: &mut App) {
+        self.touch_hover_timer.take();
+        if self.last_input_modality != InputModality::Touch {
+            return;
+        }
+        let delay_ms = ANDROID_TOUCH_HOVER_DELAY_MS.load(std::sync::atomic::Ordering::Acquire);
+        if delay_ms == 0 {
+            return;
+        }
+        let duration = Duration::from_millis(u64::from(delay_ms.min(5000)));
+        let task = self.spawn(cx, async move |cx| {
+            cx.background_executor.timer(duration).await;
+            cx.update(move |window, cx| {
+                window.touch_hover_timer.take();
+                if window.last_input_modality != InputModality::Touch {
+                    return;
+                }
+                window.mouse_position = position;
+                window.mouse_hit_test = window.rendered_frame.hit_test(position);
+                let move_event = MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers: window.modifiers,
+                };
+                window.dispatch_mouse_event(&move_event, cx);
+                window.refresh();
+            })
+            .with_context(|| {
+                format!(
+                    "handling touch hover timer for window {:?}",
+                    cx.window_handle().window_id()
+                )
+            })
+            .log_err();
+        });
+        self.touch_hover_timer = Some(task);
     }
 
     #[cfg(target_os = "android")]

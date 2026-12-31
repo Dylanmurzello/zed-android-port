@@ -230,6 +230,29 @@ pub(super) fn android_page() -> SettingsPage {
             }),
             SettingsPageItem::SectionHeader("Trackpad and Mouse"),
             SettingsPageItem::SettingItem(SettingItem {
+                title: "Touch Hover Delay",
+                description: "Emit a pointer hover event at the last touch position after this many milliseconds of inactivity without a pointer (e.g. 1500 for 1.5s). Set to 0 or off to disable.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("android_input.touch_hover_delay_ms"),
+                    pick: |settings_content| {
+                        settings_content
+                            .android_input
+                            .as_ref()?
+                            .touch_hover_delay_ms
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .android_input
+                            .get_or_insert_default()
+                            .touch_hover_delay_ms = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
                 title: "Invert Scroll Direction",
                 description: "Reverse the scroll direction of trackpads and the mouse wheel. Scrolling with a finger isn't affected.",
                 field: Box::new(SettingField {

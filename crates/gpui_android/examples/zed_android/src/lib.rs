@@ -1032,6 +1032,7 @@ fn boot(
         gpui_android::set_programming_extras_row_enabled(android_input.programming_extras_row);
         gpui_android::set_invert_scroll(android_input.invert_scroll);
         gpui_android::set_display_dpi(android_input.display_dpi);
+        gpui::set_android_touch_hover_delay_ms(android_input.touch_hover_delay_ms);
     };
     push_android_input_atomics(cx);
     cx.observe_global::<SettingsStore>(move |cx| {

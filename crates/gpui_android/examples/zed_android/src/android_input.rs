@@ -9,7 +9,7 @@ use gpui::{
 };
 use settings::{
     AndroidInputSettingsContent, DisplayDpi, RegisterSetting, Settings, SettingsContent,
-    SettingsStore, ShowCloseButton,
+    SettingsStore, ShowCloseButton, TouchHoverDelayMs,
 };
 use ui::{IconButton, IconName, IconSize, Switch, Tooltip, prelude::*};
 use workspace::{HideStatusItem, ItemHandle, StatusItemView};
@@ -20,6 +20,7 @@ pub struct AndroidInputSettings {
     pub programming_extras_row: bool,
     pub invert_scroll: bool,
     pub display_dpi: u32,
+    pub touch_hover_delay_ms: u32,
 }
 
 impl Settings for AndroidInputSettings {
@@ -30,6 +31,10 @@ impl Settings for AndroidInputSettings {
             programming_extras_row: android_input.programming_extras_row.unwrap_or(false),
             invert_scroll: android_input.invert_scroll.unwrap_or(false),
             display_dpi: android_input.display_dpi.map(|dpi| dpi.0).unwrap_or(0),
+            touch_hover_delay_ms: android_input
+                .touch_hover_delay_ms
+                .map(|delay| delay.0)
+                .unwrap_or(500),
         }
     }
 }
@@ -45,6 +50,7 @@ pub fn set_default_settings(cx: &mut App) {
                 programming_extras_row: Some(false),
                 invert_scroll: Some(false),
                 display_dpi: Some(DisplayDpi(0)),
+                touch_hover_delay_ms: Some(TouchHoverDelayMs(500)),
             });
             defaults.tabs.get_or_insert_default().show_close_button = Some(ShowCloseButton::Always);
         });

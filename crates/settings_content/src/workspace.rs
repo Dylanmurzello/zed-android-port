@@ -612,6 +612,63 @@ impl std::str::FromStr for DisplayDpi {
     }
 }
 
+/// Delay in milliseconds before an idle touch emits a synthetic hover event.
+/// `0` disables idle touch hover; capped at `5000` ms.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    MergeFrom,
+    JsonSchema,
+)]
+#[serde(transparent)]
+pub struct TouchHoverDelayMs(pub u32);
+
+impl From<u32> for TouchHoverDelayMs {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl std::fmt::Display for TouchHoverDelayMs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0 == 0 {
+            write!(f, "off")
+        } else {
+            write!(f, "{}ms", self.0)
+        }
+    }
+}
+
+impl std::str::FromStr for TouchHoverDelayMs {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let trimmed = input.trim();
+        if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("disabled") {
+            return Ok(Self(0));
+        }
+        let numeric = trimmed
+            .strip_suffix("ms")
+            .or_else(|| trimmed.strip_suffix("MS"))
+            .unwrap_or(trimmed)
+            .trim();
+        numeric
+            .parse::<u32>()
+            .map(|value| Self(value.min(5000)))
+            .map_err(|error| {
+                anyhow::anyhow!("failed to parse touch hover delay '{input}': {error}")
+            })
+    }
+}
+
 /// Settings specific to the Android port: touch / on-screen
 /// keyboard behavior that doesn't apply on other platforms.
 #[with_fallible_options]
@@ -648,6 +705,13 @@ pub struct AndroidInputSettingsContent {
     ///
     /// Default: 0 (system default)
     pub display_dpi: Option<DisplayDpi>,
+    /// Delay in milliseconds before emitting a synthetic pointer hover event at
+    /// the last touch position when idle without a mouse or trackpad (e.g.
+    /// `1500` for 1.5 seconds). Set to `0` (`off`) to disable. Clamped to at
+    /// most 5000 ms.
+    ///
+    /// Default: 500
+    pub touch_hover_delay_ms: Option<TouchHoverDelayMs>,
 }
 
 /// Settings specific to the Android port: how the app behaves while
