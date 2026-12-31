@@ -776,6 +776,7 @@ struct AndroidTouchGroup {
     virtual_id: TouchId,
     recognizer: TouchGestureRecognizer,
     region_anchor: Point<Pixels>,
+    region_key: Option<u64>,
     fingers: Vec<(TouchId, Point<Pixels>)>,
     last_centroid: Point<Pixels>,
     virtual_position: Point<Pixels>,
@@ -1109,7 +1110,7 @@ pub(crate) struct Frame {
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
     #[cfg(target_os = "android")]
-    pub(crate) scroll_region_hitboxes: Vec<HitboxId>,
+    pub(crate) scroll_region_hitboxes: Vec<(HitboxId, u64)>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -6520,7 +6521,13 @@ impl Window {
     /// different panels scroll independently.
     #[cfg(target_os = "android")]
     pub fn register_scroll_region(&mut self, hitbox_id: HitboxId) {
-        self.next_frame.scroll_region_hitboxes.push(hitbox_id);
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.current_view().hash(&mut hasher);
+        self.element_id_stack.hash().hash(&mut hasher);
+        self.next_frame
+            .scroll_region_hitboxes
+            .push((hitbox_id, hasher.finish()));
     }
 
     /// Runs the portable gesture recognizer over a raw touch event and
@@ -6574,13 +6581,15 @@ impl Window {
     }
 
     #[cfg(target_os = "android")]
-    fn scroll_region_at(&self, position: Point<Pixels>) -> Option<HitboxId> {
-        let hit_test = self.rendered_frame.hit_test(position);
-        hit_test
-            .ids
-            .iter()
-            .copied()
-            .find(|id| self.rendered_frame.scroll_region_hitboxes.contains(id))
+    fn scroll_region_key_in_frame(frame: &Frame, position: Point<Pixels>) -> Option<u64> {
+        let hit_test = frame.hit_test(position);
+        hit_test.ids.iter().copied().find_map(|id| {
+            frame
+                .scroll_region_hitboxes
+                .iter()
+                .find(|(region_id, _)| *region_id == id)
+                .map(|(_, key)| *key)
+        })
     }
 
     #[cfg(target_os = "android")]
@@ -6595,11 +6604,11 @@ impl Window {
         let mut tapped = false;
         match event.phase {
             crate::TouchPhase::Started => {
-                let new_region = self.scroll_region_at(event.position);
-                if new_region.is_some() {
+                let new_region_key =
+                    Self::scroll_region_key_in_frame(&self.rendered_frame, event.position);
+                if new_region_key.is_some() {
                     let active_same_region = self.android_touch_groups.iter().position(|group| {
-                        !group.fingers.is_empty()
-                            && self.scroll_region_at(group.region_anchor) == new_region
+                        !group.fingers.is_empty() && group.region_key == new_region_key
                     });
                     if let Some(group_index) = active_same_region {
                         let group = &mut self.android_touch_groups[group_index];
@@ -6614,16 +6623,17 @@ impl Window {
                 // Reuse a coasting momentum-only group on the same region so
                 // touching a flinging panel catches its own fling without
                 // stopping other panels' flings.
-                let momentum_same_region = new_region.and_then(|_| {
+                let momentum_same_region = new_region_key.and_then(|_| {
                     self.android_touch_groups.iter().position(|group| {
                         group.fingers.is_empty()
                             && group.recognizer.has_momentum()
-                            && self.scroll_region_at(group.region_anchor) == new_region
+                            && group.region_key == new_region_key
                     })
                 });
                 let virtual_id = if let Some(group_index) = momentum_same_region {
                     let group = &mut self.android_touch_groups[group_index];
                     group.region_anchor = event.position;
+                    group.region_key = new_region_key;
                     group.fingers.push((event.id, event.position));
                     group.last_centroid = event.position;
                     group.virtual_position = event.position;
@@ -6635,6 +6645,7 @@ impl Window {
                         virtual_id,
                         recognizer: TouchGestureRecognizer::new(self.android_touch_tuning),
                         region_anchor: event.position,
+                        region_key: new_region_key,
                         fingers: vec![(event.id, event.position)],
                         last_centroid: event.position,
                         virtual_position: event.position,
@@ -6984,16 +6995,24 @@ impl Window {
         self.android_momentum_scheduled = true;
         self.on_next_frame(|window, cx| {
             window.android_momentum_scheduled = false;
-            let ticks: SmallVec<[(TouchId, RecognizedTouchGesture); 4]> = window
-                .android_touch_groups
-                .iter_mut()
-                .filter_map(|group| {
-                    group
-                        .recognizer
-                        .tick_momentum()
-                        .map(|gesture| (group.virtual_id, gesture))
-                })
-                .collect();
+            let mut ticks: SmallVec<[(TouchId, RecognizedTouchGesture); 4]> = SmallVec::new();
+            for group in &mut window.android_touch_groups {
+                if !group.recognizer.has_momentum() {
+                    continue;
+                }
+                let current_region_key =
+                    Self::scroll_region_key_in_frame(&window.rendered_frame, group.region_anchor);
+                if current_region_key != group.region_key {
+                    // Drop momentum if the scrollable region under this fling's
+                    // origin disappeared (e.g. a hover popover or modal closed)
+                    // so remaining velocity never dumps into the view beneath.
+                    group.recognizer.cancel_momentum();
+                    continue;
+                }
+                if let Some(gesture) = group.recognizer.tick_momentum() {
+                    ticks.push((group.virtual_id, gesture));
+                }
+            }
             for (virtual_id, gesture) in ticks {
                 window.dispatch_android_recognized_touch_gesture(virtual_id, gesture, cx);
             }

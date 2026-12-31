@@ -1051,6 +1051,11 @@ impl TouchGestureRecognizer {
         self.momentum.is_some()
     }
 
+    #[cfg(target_os = "android")]
+    pub(crate) fn cancel_momentum(&mut self) {
+        self.momentum = None;
+    }
+
     /// Advances post-fling momentum by one frame, returning the scroll step
     /// to dispatch, or `None` when no momentum is in progress. The final step
     /// carries [`TouchPhase::Ended`] to close the synthetic scroll stream.
