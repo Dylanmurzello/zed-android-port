@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use gpui::{App, PromptLevel, Window};
+use gpui::{App, PromptLevel, ReadGlobal, Window};
 
 use crate::{ActionLink, SettingField, SettingItem, SettingsPage, SettingsPageItem, USER};
 
@@ -160,7 +160,7 @@ pub(super) fn android_page() -> SettingsPage {
             SettingsPageItem::SectionHeader("On-Screen Keyboard"),
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Enable On-Screen Keyboard",
-                description: "Show the on-screen keyboard when a text field gets focus, and its button in the status bar. Turn off when using a hardware keyboard.",
+                description: "Enable the on-screen keyboard and show its toggle button in the status bar. Turn off when using a hardware keyboard.",
                 field: Box::new(SettingField {
                     organization_override: None,
                     json_path: Some("android_input.on_screen_keyboard"),
@@ -179,6 +179,39 @@ pub(super) fn android_page() -> SettingsPage {
                     },
                 }),
                 metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Automatically Show On-Screen Keyboard on Edit",
+                description: "Open the on-screen keyboard automatically when tapping an editor or focusing a text input. Turn off to open it only with the status bar keyboard button.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("android_input.auto_show_on_screen_keyboard"),
+                    pick: |settings_content| {
+                        settings_content
+                            .android_input
+                            .as_ref()?
+                            .auto_show_on_screen_keyboard
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .android_input
+                            .get_or_insert_default()
+                            .auto_show_on_screen_keyboard = value;
+                    },
+                }),
+                metadata: Some(Box::new(crate::SettingsFieldMetadata {
+                    is_disabled: Some(|cx| {
+                        !settings::SettingsStore::global(cx)
+                            .merged_settings()
+                            .android_input
+                            .as_ref()
+                            .and_then(|input| input.on_screen_keyboard)
+                            .unwrap_or(true)
+                    }),
+                    ..Default::default()
+                })),
                 files: USER,
             }),
             SettingsPageItem::SettingItem(SettingItem {

@@ -753,6 +753,16 @@ pub(crate) struct CursorStyleRequest {
 }
 
 #[cfg(target_os = "android")]
+static ANDROID_AUTO_SHOW_SOFT_KEYBOARD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// Controls whether automatic focus and tap requests show the virtual keyboard on Android.
+#[cfg(target_os = "android")]
+pub fn set_android_auto_show_soft_keyboard(enabled: bool) {
+    ANDROID_AUTO_SHOW_SOFT_KEYBOARD.store(enabled, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(target_os = "android")]
 static ANDROID_TOUCH_HOVER_DELAY_MS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(500);
 
@@ -3386,6 +3396,17 @@ impl Window {
     /// decline the request; this does not change focus or the layout viewport.
     pub fn request_virtual_keyboard(&self) {
         self.platform_window.show_soft_keyboard();
+    }
+
+    /// Requests the virtual keyboard automatically on focus or tap. On Android,
+    /// this is a no-op when automatic soft-keyboard showing is disabled so the
+    /// keyboard only opens from explicit requests such as the status bar button.
+    pub fn request_virtual_keyboard_auto(&self) {
+        #[cfg(target_os = "android")]
+        if !ANDROID_AUTO_SHOW_SOFT_KEYBOARD.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        self.request_virtual_keyboard();
     }
 
     /// Requests dismissal of the virtual keyboard without changing GPUI focus.

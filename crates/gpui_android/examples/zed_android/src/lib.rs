@@ -1029,6 +1029,7 @@ fn boot(
     let push_android_input_atomics = |cx: &gpui::App| {
         let android_input = android_input::AndroidInputSettings::get_global(cx);
         gpui_android::set_on_screen_keyboard_enabled(android_input.on_screen_keyboard);
+        gpui::set_android_auto_show_soft_keyboard(android_input.auto_show_on_screen_keyboard);
         gpui_android::set_programming_extras_row_enabled(android_input.programming_extras_row);
         gpui_android::set_invert_scroll(android_input.invert_scroll);
         gpui_android::set_display_dpi(android_input.display_dpi);

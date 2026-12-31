@@ -676,11 +676,18 @@ impl std::str::FromStr for TouchHoverDelayMs {
 pub struct AndroidInputSettingsContent {
     /// Whether to enable the on-screen IME (soft keyboard) and the
     /// status bar keyboard button. Disable when relying on a
-    /// hardware keyboard, so the IME stops auto-showing on
-    /// text-input focus and the button is hidden.
+    /// hardware keyboard, so the IME stops showing and the button is hidden.
     ///
     /// Default: true
     pub on_screen_keyboard: Option<bool>,
+    /// Automatically show the on-screen keyboard when tapping an editable
+    /// field or focusing a single-line input. When off (and
+    /// `on_screen_keyboard` is on), the status bar keyboard button stays
+    /// available and the keyboard only opens when toggled manually.
+    /// Has no effect when `on_screen_keyboard` is off.
+    ///
+    /// Default: true
+    pub auto_show_on_screen_keyboard: Option<bool>,
     /// Render a Termux-style programming extras row above the
     /// soft keyboard with Esc, Tab, Ctrl, Alt, and arrow keys.
     /// Ctrl and Alt are sticky modifiers: tap once to apply to the

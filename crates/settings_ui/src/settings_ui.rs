@@ -448,6 +448,8 @@ struct SettingsFieldMetadata {
     display_clear_button: bool,
     confirm_on_focus_out: bool,
     treat_missing_text_as_empty: bool,
+    #[cfg(target_os = "android")]
+    is_disabled: Option<fn(&App) -> bool>,
 }
 
 pub fn init(cx: &mut App) {
@@ -1562,7 +1564,14 @@ fn render_settings_item(
         control
     };
 
-    render_settings_item_layout(
+    #[cfg(target_os = "android")]
+    let row_disabled = setting_item
+        .metadata
+        .as_deref()
+        .and_then(|metadata| metadata.is_disabled)
+        .is_some_and(|is_disabled| is_disabled(cx));
+
+    let layout = render_settings_item_layout(
         settings_window,
         setting_item.title,
         setting_item.description,
@@ -1572,7 +1581,15 @@ fn render_settings_item(
         setting_item.field.json_path(),
         sub_field,
         cx,
-    )
+    );
+    #[cfg(target_os = "android")]
+    {
+        layout.when(row_disabled, |this| this.opacity(0.5))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        layout
+    }
 }
 
 fn render_settings_item_link(
@@ -5212,7 +5229,7 @@ fn render_text_field<T: From<String> + Into<String> + AsRef<str> + Clone>(
 fn render_toggle_button<B: Into<bool> + From<bool> + Copy>(
     field: SettingField<B>,
     file: SettingsUiFile,
-    _metadata: Option<&SettingsFieldMetadata>,
+    metadata: Option<&SettingsFieldMetadata>,
     title: &'static str,
     description: &'static str,
     _window: &mut Window,
@@ -5222,6 +5239,13 @@ fn render_toggle_button<B: Into<bool> + From<bool> + Copy>(
     let (value, disabled) = value
         .map(|current_value| (*current_value.value, current_value.disabled))
         .unwrap_or((false.into(), false));
+    #[cfg(target_os = "android")]
+    let disabled = disabled
+        || metadata
+            .and_then(|metadata| metadata.is_disabled)
+            .is_some_and(|is_disabled| is_disabled(cx));
+    #[cfg(not(target_os = "android"))]
+    let _ = metadata;
 
     let toggle_state = if value.into() {
         ToggleState::Selected

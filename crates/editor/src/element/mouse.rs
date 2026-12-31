@@ -391,7 +391,7 @@ impl EditorElement {
                                 && !editor.read_only(cx)
                                 && position_map.text_hitbox.is_hovered(window)
                             {
-                                window.request_virtual_keyboard();
+                                window.request_virtual_keyboard_auto();
                             }
                         }),
                         MouseButton::Right => editor.update(cx, |editor, cx| {
