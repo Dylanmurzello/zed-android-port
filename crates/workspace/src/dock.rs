@@ -447,6 +447,14 @@ impl Dock {
         let dock = cx.new(|cx| {
             let focus_subscription =
                 cx.on_focus(&focus_handle, window, |dock: &mut Dock, window, cx| {
+                    // On Android a tap triggers a synchronous draw before deferred
+                    // actions run. Forwarding focus into a closed dock's unrendered
+                    // active panel makes `toggle_panel_focus` see `contains_focused()
+                    // == true` (via `parent == child`) and fail to open the panel.
+                    #[cfg(target_os = "android")]
+                    if !dock.is_open {
+                        return;
+                    }
                     if let Some(active_entry) = dock.active_panel_entry() {
                         active_entry
                             .panel
