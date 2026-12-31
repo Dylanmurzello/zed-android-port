@@ -6737,10 +6737,11 @@ impl Window {
                 }
                 self.prune_idle_android_touch_groups();
                 if event.phase == crate::TouchPhase::Ended
+                    && tapped
                     && self
                         .android_touch_groups
                         .iter()
-                        .all(|group| group.fingers.is_empty())
+                        .all(|group| group.fingers.is_empty() && !group.recognizer.has_momentum())
                 {
                     self.schedule_android_touch_hover_timer(event.position, cx);
                 } else if event.phase == crate::TouchPhase::Cancelled {
@@ -6894,7 +6895,6 @@ impl Window {
                     return;
                 }
                 window.mouse_position = position;
-                window.mouse_hit_test = window.rendered_frame.hit_test(position);
                 let move_event = MouseMoveEvent {
                     position,
                     pressed_button: None,
