@@ -3387,14 +3387,27 @@ impl Sidebar {
             if self.selection.is_some() {
                 self.focus_handle.focus(window, cx);
                 cx.notify();
+                return;
             }
+            #[cfg(target_os = "android")]
+            {
+                cx.propagate();
+                return;
+            }
+            #[cfg(not(target_os = "android"))]
             return;
         }
 
         if self.reset_filter_editor_text(window, cx) {
             self.update_entries(cx);
         } else {
+            #[cfg(target_os = "android")]
+            if self.selection.is_none() {
+                cx.propagate();
+                return;
+            }
             self.selection = None;
+            #[cfg(not(target_os = "android"))]
             self.filter_editor.focus_handle(cx).focus(window, cx);
             cx.notify();
         }
@@ -7409,15 +7422,51 @@ impl Sidebar {
                 this.children(Self::render_left_window_controls(window, cx))
             })
             .map(|this| {
-                if traffic_lights {
-                    this.pl(px(ui::utils::TRAFFIC_LIGHT_PADDING))
-                } else if !left_window_controls {
-                    this.pl_1p5()
-                } else {
-                    this
+                #[cfg(target_os = "android")]
+                {
+                    let base_padding = px(6.0);
+                    let insets = window.insets();
+                    let on_right = self.side(cx) == SidebarSide::Right;
+                    let left_pad = if !on_right {
+                        base_padding
+                            + insets
+                                .safe_area
+                                .left
+                                .max(gpui::WindowInsets::corner_arc_inset(
+                                    insets.corner_radii.top_left,
+                                    base_padding,
+                                ))
+                    } else {
+                        base_padding
+                    };
+                    let right_pad = if on_right {
+                        base_padding
+                            + insets
+                                .safe_area
+                                .right
+                                .max(gpui::WindowInsets::corner_arc_inset(
+                                    insets.corner_radii.top_right,
+                                    base_padding,
+                                ))
+                    } else {
+                        base_padding
+                    };
+                    this.pl(left_pad).pr(right_pad)
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    this.map(|this| {
+                        if traffic_lights {
+                            this.pl(px(ui::utils::TRAFFIC_LIGHT_PADDING))
+                        } else if !left_window_controls {
+                            this.pl_1p5()
+                        } else {
+                            this
+                        }
+                    })
+                    .when(!right_window_controls, |this| this.pr_1p5())
                 }
             })
-            .when(!right_window_controls, |this| this.pr_1p5())
             .gap_1()
             .when(!no_open_projects, |this| {
                 this.border_b_1()
@@ -7536,12 +7585,55 @@ impl Sidebar {
             })
     }
 
-    fn render_sidebar_bottom_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar_bottom_bar(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let is_archive = matches!(self.view, SidebarView::Archive(..));
         let on_right = self.side(cx) == SidebarSide::Right;
 
         h_flex()
-            .p_1()
+            .map(|this| {
+                #[cfg(target_os = "android")]
+                {
+                    let base_padding = px(4.0);
+                    let insets = window.insets();
+                    let left_pad = base_padding
+                        + if !on_right {
+                            insets
+                                .safe_area
+                                .left
+                                .max(gpui::WindowInsets::corner_arc_inset(
+                                    insets.corner_radii.bottom_left,
+                                    base_padding,
+                                ))
+                        } else {
+                            px(0.0)
+                        };
+                    let right_pad = base_padding
+                        + if on_right {
+                            insets
+                                .safe_area
+                                .right
+                                .max(gpui::WindowInsets::corner_arc_inset(
+                                    insets.corner_radii.bottom_right,
+                                    base_padding,
+                                ))
+                        } else {
+                            px(0.0)
+                        };
+                    this.pt(base_padding)
+                        .pb(base_padding + insets.safe_area.bottom)
+                        .pl(left_pad)
+                        .pr(right_pad)
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    let _ = window;
+                    this.p_1()
+                }
+            })
             .gap_1()
             .when(on_right, |this| this.flex_row_reverse())
             .border_t_1()
@@ -8103,7 +8195,7 @@ impl Render for Sidebar {
                     this.child(self.render_cross_channel_import_onboarding(verbose, cx))
                 })
             })
-            .child(self.render_sidebar_bottom_bar(cx))
+            .child(self.render_sidebar_bottom_bar(window, cx))
     }
 }
 

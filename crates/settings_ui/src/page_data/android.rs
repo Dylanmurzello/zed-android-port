@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use gpui::{App, PromptLevel, Window};
+use gpui::{App, PromptLevel, ReadGlobal, Window};
 
 use crate::{ActionLink, SettingField, SettingItem, SettingsPage, SettingsPageItem, USER};
 
@@ -160,7 +160,7 @@ pub(super) fn android_page() -> SettingsPage {
             SettingsPageItem::SectionHeader("On-Screen Keyboard"),
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Enable On-Screen Keyboard",
-                description: "Show the on-screen keyboard when a text field gets focus, and its button in the status bar. Turn off when using a hardware keyboard.",
+                description: "Enable the on-screen keyboard and show its toggle button in the status bar. Turn off when using a hardware keyboard.",
                 field: Box::new(SettingField {
                     organization_override: None,
                     json_path: Some("android_input.on_screen_keyboard"),
@@ -182,6 +182,39 @@ pub(super) fn android_page() -> SettingsPage {
                 files: USER,
             }),
             SettingsPageItem::SettingItem(SettingItem {
+                title: "Automatically Show On-Screen Keyboard on Edit",
+                description: "Open the on-screen keyboard automatically when tapping an editor or focusing a text input. Turn off to open it only with the status bar keyboard button.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("android_input.auto_show_on_screen_keyboard"),
+                    pick: |settings_content| {
+                        settings_content
+                            .android_input
+                            .as_ref()?
+                            .auto_show_on_screen_keyboard
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .android_input
+                            .get_or_insert_default()
+                            .auto_show_on_screen_keyboard = value;
+                    },
+                }),
+                metadata: Some(Box::new(crate::SettingsFieldMetadata {
+                    is_disabled: Some(|cx| {
+                        !settings::SettingsStore::global(cx)
+                            .merged_settings()
+                            .android_input
+                            .as_ref()
+                            .and_then(|input| input.on_screen_keyboard)
+                            .unwrap_or(true)
+                    }),
+                    ..Default::default()
+                })),
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
                 title: "Show Programming Keys Row",
                 description: "Show Esc, Tab, Ctrl, Alt and arrow keys above the on-screen keyboard. Tap Ctrl or Alt once for the next key, or twice to lock it.",
                 field: Box::new(SettingField {
@@ -199,6 +232,54 @@ pub(super) fn android_page() -> SettingsPage {
                             .android_input
                             .get_or_insert_default()
                             .programming_extras_row = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SectionHeader("Display"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Display DPI",
+                description: "Override display density in DPI (160 = 1.0x, 240 = 1.5x, 320 = 2.0x). Lower values make the entire UI smaller and give more screen space. Set to 0 or auto for the system default; values below 80 use the system default.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("android_input.display_dpi"),
+                    pick: |settings_content| {
+                        settings_content
+                            .android_input
+                            .as_ref()?
+                            .display_dpi
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .android_input
+                            .get_or_insert_default()
+                            .display_dpi = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SectionHeader("Touch Input"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Touch Hover Delay",
+                description: "Emit a pointer hover event at the last touch position after this many milliseconds of inactivity without a pointer (e.g. 1500 for 1.5s). Set to 0 or off to disable.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("android_input.touch_hover_delay_ms"),
+                    pick: |settings_content| {
+                        settings_content
+                            .android_input
+                            .as_ref()?
+                            .touch_hover_delay_ms
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .android_input
+                            .get_or_insert_default()
+                            .touch_hover_delay_ms = value;
                     },
                 }),
                 metadata: None,

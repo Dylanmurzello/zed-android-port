@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 
 /// Hosts one secondary gpui window. `multi_window` starts it with gpui's
@@ -56,6 +57,14 @@ class ExtraWindowActivity : AppCompatActivity(), ZdroidWindow {
         NativeBridge.nativeOnExtraActivityCreated(windowId, this)
 
         val id = windowId
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    NativeBridge.nativeOnBackPressed(id)
+                }
+            },
+        )
         val surface = SurfaceView(this).apply {
             // Opaque, so the compositor ignores the alpha in wgpu's output.
             // With RGBA_8888, gpui's anti-aliased text edges and transparent
@@ -158,6 +167,7 @@ class ExtraWindowActivity : AppCompatActivity(), ZdroidWindow {
         KeyEvent.KEYCODE_VOLUME_UP,
         KeyEvent.KEYCODE_VOLUME_DOWN,
         KeyEvent.KEYCODE_VOLUME_MUTE,
+        KeyEvent.KEYCODE_BACK,
         KeyEvent.KEYCODE_CAMERA,
         KeyEvent.KEYCODE_ZOOM_IN,
         KeyEvent.KEYCODE_ZOOM_OUT -> true

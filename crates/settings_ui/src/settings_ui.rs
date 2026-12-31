@@ -74,6 +74,8 @@ const CONTENT_GROUP_TAB_INDEX: isize = 5;
 
 const SIDEBAR_WIDTH: Pixels = px(226.);
 const CONTENT_MIN_WIDTH: Pixels = px(400.);
+#[cfg(target_os = "android")]
+const COMPACT_WIDTH_BREAKPOINT: Pixels = px(600.);
 
 actions!(
     settings_editor,
@@ -446,6 +448,8 @@ struct SettingsFieldMetadata {
     display_clear_button: bool,
     confirm_on_focus_out: bool,
     treat_missing_text_as_empty: bool,
+    #[cfg(target_os = "android")]
+    is_disabled: Option<fn(&App) -> bool>,
 }
 
 pub fn init(cx: &mut App) {
@@ -623,6 +627,8 @@ fn init_renderers(cx: &mut App) {
         .add_basic_renderer::<NonZeroU32>(render_editable_number_field)
         .add_basic_renderer::<settings::CodeFade>(render_editable_number_field)
         .add_basic_renderer::<settings::DelayMs>(render_editable_number_field)
+        .add_basic_renderer::<settings::DisplayDpi>(render_editable_number_field)
+        .add_basic_renderer::<settings::TouchHoverDelayMs>(render_editable_number_field)
         .add_basic_renderer::<settings::FontWeightContent>(render_editable_number_field)
         .add_basic_renderer::<settings::PixelSetting>(render_editable_number_field)
         .add_basic_renderer::<settings::CenteredPaddingSettings>(render_editable_number_field)
@@ -931,8 +937,13 @@ fn open_settings_editor_with(
                     // Do not make the settings window thinner than this,
                     // otherwise, the space used to display the actual content
                     // gets so small that certain sections grow too tall due
-                    // to intense text wrapping.
-                    width: SIDEBAR_WIDTH + CONTENT_MIN_WIDTH,
+                    // to intense text wrapping. On Android, compact widths
+                    // collapse to a single-pane list/detail view instead.
+                    width: if cfg!(target_os = "android") {
+                        px(280.0)
+                    } else {
+                        SIDEBAR_WIDTH + CONTENT_MIN_WIDTH
+                    },
                     height: px(240.0),
                 }),
                 window_bounds: Some(WindowBounds::centered(display_id, scaled_bounds, cx)),
@@ -1004,6 +1015,8 @@ pub struct SettingsWindow {
     search_index: Option<Arc<SearchIndex>>,
     list_state: ListState,
     bottom_spacer_height: Pixels,
+    #[cfg(target_os = "android")]
+    compact_show_nav: bool,
     shown_errors: HashSet<String>,
     pub(crate) hidden_deleted_skill_directory_paths: HashSet<PathBuf>,
     pub(crate) regex_validation_error: Option<String>,
@@ -1551,7 +1564,14 @@ fn render_settings_item(
         control
     };
 
-    render_settings_item_layout(
+    #[cfg(target_os = "android")]
+    let row_disabled = setting_item
+        .metadata
+        .as_deref()
+        .and_then(|metadata| metadata.is_disabled)
+        .is_some_and(|is_disabled| is_disabled(cx));
+
+    let layout = render_settings_item_layout(
         settings_window,
         setting_item.title,
         setting_item.description,
@@ -1561,7 +1581,15 @@ fn render_settings_item(
         setting_item.field.json_path(),
         sub_field,
         cx,
-    )
+    );
+    #[cfg(target_os = "android")]
+    {
+        layout.when(row_disabled, |this| this.opacity(0.5))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        layout
+    }
 }
 
 fn render_settings_item_link(
@@ -2047,6 +2075,8 @@ impl SettingsWindow {
             sandbox_host_validation_error: None,
             list_state,
             bottom_spacer_height: px(0.),
+            #[cfg(target_os = "android")]
+            compact_show_nav: true,
             last_copied_link_path: None,
             provider_configuration_views: HashMap::default(),
             configuring_provider: None,
@@ -2067,6 +2097,36 @@ impl SettingsWindow {
         this.search_bar.update(cx, |editor, cx| {
             editor.focus_handle(cx).focus(window, cx);
         });
+
+        #[cfg(target_os = "android")]
+        {
+            let weak_settings = cx.entity().downgrade();
+            window.on_system_back(cx, move |window, cx| {
+                if window.dispatch_action_handled(&menu::Cancel, cx) {
+                    return;
+                }
+                let mut handled = false;
+                if let Ok(did_handle) = weak_settings.update(cx, |settings, cx| {
+                    if !settings.sub_page_stack.is_empty() {
+                        settings.pop_sub_page(window, cx);
+                        return true;
+                    }
+                    if window.viewport_size().width < COMPACT_WIDTH_BREAKPOINT
+                        && !settings.compact_show_nav
+                    {
+                        settings.compact_show_nav = true;
+                        cx.notify();
+                        return true;
+                    }
+                    false
+                }) {
+                    handled = did_handle;
+                }
+                if !handled {
+                    window.remove_window();
+                }
+            });
+        }
 
         this
     }
@@ -3234,13 +3294,19 @@ impl SettingsWindow {
                     cx,
                 );
             }))
-            .w(SIDEBAR_WIDTH)
+            .map(|this| {
+                #[cfg(target_os = "android")]
+                if window.viewport_size().width < COMPACT_WIDTH_BREAKPOINT {
+                    return this.w_full().flex_1();
+                }
+                this.w(SIDEBAR_WIDTH)
+                    .flex_none()
+                    .border_r_1()
+                    .border_color(cx.theme().colors().border)
+            })
             .h_full()
             .p_2p5()
             .when(cfg!(target_os = "macos"), |this| this.pt_10())
-            .flex_none()
-            .border_r_1()
-            .border_color(cx.theme().colors().border)
             .bg(cx.theme().colors().panel_background)
             .child(self.render_search(window, cx))
             .child(
@@ -3353,6 +3419,10 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         self.open_navbar_entry_page(navbar_entry_index);
+        #[cfg(target_os = "android")]
+        if focus_content {
+            self.compact_show_nav = false;
+        }
         cx.notify();
 
         let mut handle_to_focus = None;
@@ -4151,19 +4221,42 @@ impl SettingsWindow {
                 window.focus_prev(cx);
             }))
             .track_focus(&self.content_focus_handle.focus_handle(cx))
-            .pt_6()
-            .gap_4()
-            .flex_1()
-            .min_w_0()
-            .bg(cx.theme().colors().editor_background)
-            .child(
-                v_flex()
-                    .px_8()
+            .map(|this| {
+                #[cfg(target_os = "android")]
+                let is_compact = window.viewport_size().width < COMPACT_WIDTH_BREAKPOINT;
+                #[cfg(not(target_os = "android"))]
+                let is_compact = false;
+                let compact_back_row = (is_compact && current_sub_page.is_none()).then(|| {
+                    h_flex().w_full().gap_1().items_center().child(
+                        Button::new("settings-compact-back", "Settings")
+                            .start_icon(Icon::new(IconName::ArrowLeft).size(IconSize::Small))
+                            .style(ButtonStyle::Subtle)
+                            .on_click(cx.listener(|_this, _, _window, cx| {
+                                #[cfg(target_os = "android")]
+                                {
+                                    _this.compact_show_nav = true;
+                                    cx.notify();
+                                }
+                                let _ = cx;
+                            })),
+                    )
+                });
+                let header_container = v_flex()
+                    .when(is_compact, |this| this.px_3())
+                    .when(!is_compact, |this| this.px_8())
                     .gap_2()
+                    .children(compact_back_row)
                     .child(page_header)
                     .child(warning_banner)
-                    .child(restricted_banner),
-            )
+                    .child(restricted_banner);
+                this.when(is_compact, |this| this.pt_3())
+                    .when(!is_compact, |this| this.pt_6())
+                    .gap_4()
+                    .flex_1()
+                    .min_w_0()
+                    .bg(cx.theme().colors().editor_background)
+                    .child(header_container)
+            })
             .child(
                 div()
                     .flex_1()
@@ -4757,8 +4850,18 @@ impl Render for SettingsWindow {
                         .when(!cfg!(target_os = "macos"), |this| {
                             this.border_t_1().border_color(cx.theme().colors().border)
                         })
-                        .child(self.render_nav(window, cx))
-                        .child(self.render_page(window, cx)),
+                        .map(|this| {
+                            #[cfg(target_os = "android")]
+                            if window.viewport_size().width < COMPACT_WIDTH_BREAKPOINT {
+                                return if self.compact_show_nav {
+                                    this.child(self.render_nav(window, cx))
+                                } else {
+                                    this.child(self.render_page(window, cx))
+                                };
+                            }
+                            this.child(self.render_nav(window, cx))
+                                .child(self.render_page(window, cx))
+                        }),
                 ),
             window,
             cx,
@@ -5126,7 +5229,7 @@ fn render_text_field<T: From<String> + Into<String> + AsRef<str> + Clone>(
 fn render_toggle_button<B: Into<bool> + From<bool> + Copy>(
     field: SettingField<B>,
     file: SettingsUiFile,
-    _metadata: Option<&SettingsFieldMetadata>,
+    metadata: Option<&SettingsFieldMetadata>,
     title: &'static str,
     description: &'static str,
     _window: &mut Window,
@@ -5136,6 +5239,13 @@ fn render_toggle_button<B: Into<bool> + From<bool> + Copy>(
     let (value, disabled) = value
         .map(|current_value| (*current_value.value, current_value.disabled))
         .unwrap_or((false.into(), false));
+    #[cfg(target_os = "android")]
+    let disabled = disabled
+        || metadata
+            .and_then(|metadata| metadata.is_disabled)
+            .is_some_and(|is_disabled| is_disabled(cx));
+    #[cfg(not(target_os = "android"))]
+    let _ = metadata;
 
     let toggle_state = if value.into() {
         ToggleState::Selected
@@ -5526,6 +5636,8 @@ pub mod test {
                 search_index: None,
                 list_state: ListState::new(0, gpui::ListAlignment::Top, px(0.0)),
                 bottom_spacer_height: px(0.),
+                #[cfg(target_os = "android")]
+                compact_show_nav: true,
                 shown_errors: HashSet::default(),
                 hidden_deleted_skill_directory_paths: HashSet::default(),
                 regex_validation_error: None,
@@ -5666,6 +5778,8 @@ pub mod test {
             search_index: None,
             list_state: ListState::new(0, gpui::ListAlignment::Top, px(0.0)),
             bottom_spacer_height: px(0.),
+            #[cfg(target_os = "android")]
+            compact_show_nav: true,
             shown_errors: HashSet::default(),
             hidden_deleted_skill_directory_paths: HashSet::default(),
             regex_validation_error: None,

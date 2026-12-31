@@ -237,7 +237,7 @@ impl Focusable for CallStatsModal {
 }
 
 impl Render for CallStatsModal {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_connected = ActiveCall::try_global(cx)
             .is_some_and(|active_call| active_call.read(cx).room().is_some());
         let diagnostics = call_diagnostics(cx);
@@ -290,6 +290,9 @@ impl Render for CallStatsModal {
             .track_focus(&self.focus_handle)
             .elevation_3(cx)
             .w(rems(36.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .max_h(rems(42.))
             .p_4()
             .gap_3()

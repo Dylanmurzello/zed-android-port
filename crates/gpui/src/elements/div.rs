@@ -2926,6 +2926,10 @@ impl Interactivity {
             })
         }
 
+        #[cfg(target_os = "android")]
+        if !self.scroll_listeners.is_empty() {
+            window.register_scroll_region(hitbox.id);
+        }
         for listener in self.scroll_listeners.drain(..) {
             let hitbox = hitbox.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -3450,9 +3454,12 @@ impl Interactivity {
         _cx: &mut App,
     ) {
         if let Some(scroll_offset) = self.scroll_offset.clone() {
+            #[cfg(target_os = "android")]
+            window.register_scroll_region(hitbox.id);
             let ongoing_scroll = self.ongoing_scroll.clone();
             let overflow = style.overflow;
-            let allow_concurrent_scroll = style.allow_concurrent_scroll;
+            let allow_concurrent_scroll =
+                style.allow_concurrent_scroll || cfg!(target_os = "android");
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
             let line_height = window.line_height();
             let hitbox = hitbox.clone();

@@ -287,9 +287,14 @@ impl SizeBounds {
         layout: Option<Layout>,
         window: &Window,
     ) -> Pixels {
-        width
-            .min(self.max_width.as_pixels(window))
-            .max(self.min_width(layout, window))
+        let max_width = self.max_width.as_pixels(window);
+        // On narrow Android screens `min_width` (34 rems for plain pickers) can
+        // exceed `max_width` (95% of viewport); cap it so the modal stays on screen.
+        #[cfg(target_os = "android")]
+        let min_width = self.min_width(layout, window).min(max_width);
+        #[cfg(not(target_os = "android"))]
+        let min_width = self.min_width(layout, window);
+        width.min(max_width).max(min_width)
     }
 
     /// Clamps a height in pixels to the configured min/max height.

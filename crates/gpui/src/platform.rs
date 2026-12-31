@@ -1264,6 +1264,18 @@ impl WindowInsets {
             left: self.safe_area.left.max(self.ime.left),
         }
     }
+
+    /// Horizontal inset needed so content at vertical offset `distance` from a
+    /// rounded display corner of `radius` clears the circular arc.
+    pub fn corner_arc_inset(radius: Pixels, distance: Pixels) -> Pixels {
+        let radius = f32::from(radius);
+        let distance = f32::from(distance);
+        if radius <= 0.0 || distance >= radius {
+            return px(0.0);
+        }
+        let dy = radius - distance.max(0.0);
+        px((radius - (radius * radius - dy * dy).max(0.0).sqrt()).ceil())
+    }
 }
 
 /// A change in the state of the focused text input.

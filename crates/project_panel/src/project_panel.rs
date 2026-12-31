@@ -1334,7 +1334,27 @@ impl ProjectPanel {
                 },
             };
 
+            #[cfg(not(target_os = "android"))]
             window.focus(&context_menu.focus_handle(cx), cx);
+            #[cfg(target_os = "android")]
+            {
+                let menu_entity_id = context_menu.entity_id();
+                let focus_handle = context_menu.focus_handle(cx);
+                // Defer focus until after the deferred draw links the menu's
+                // focus handle into the dispatch tree, matching Editor's
+                // MouseContextMenu::new.
+                cx.on_next_frame(window, move |_this, window, cx| {
+                    cx.on_next_frame(window, move |this, window, cx| {
+                        if this
+                            .context_menu
+                            .as_ref()
+                            .is_some_and(|deployed| deployed.menu.entity_id() == menu_entity_id)
+                        {
+                            window.focus(&focus_handle, cx);
+                        }
+                    });
+                });
+            }
             let subscription = cx.subscribe(&context_menu, |this, _, _: &DismissEvent, cx| {
                 this.context_menu.take();
                 cx.notify();
@@ -2411,6 +2431,17 @@ impl ProjectPanel {
     fn cancel(&mut self, _: &menu::Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if cx.stop_active_drag(window) {
             self.clear_drag_state(cx);
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if self.context_menu.take().is_some() {
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if self.marked_entries.is_empty() && self.state.edit_state.is_none() {
+            cx.propagate();
             return;
         }
         self.marked_entries.clear();

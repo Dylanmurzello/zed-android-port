@@ -4,5 +4,6 @@
          creating the Activity does not flash a different background. -->
     <style name="Theme.Zdroid.Splash" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@color/zdroid_bg</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
     </style>
 </resources>

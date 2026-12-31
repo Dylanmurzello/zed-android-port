@@ -11013,7 +11013,7 @@ impl Editor {
                 && !self.read_only(cx)
                 && !mem::take(&mut self.blurred_by_window_deactivation)
             {
-                window.request_virtual_keyboard();
+                window.request_virtual_keyboard_auto();
             }
 
             if let Some(blame) = self.blame.as_ref() {

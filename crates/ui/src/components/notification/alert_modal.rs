@@ -93,7 +93,7 @@ impl AlertModal {
 }
 
 impl RenderOnce for AlertModal {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let width = self.width.unwrap_or_else(|| px(440.).into());
         let has_default_footer = self.primary_action.is_some() || self.dismiss_label.is_some();
 
@@ -107,6 +107,9 @@ impl RenderOnce for AlertModal {
             .id(self.id)
             .elevation_3(cx)
             .w(width)
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .bg(cx.theme().colors().elevated_surface_background)
             .overflow_hidden();
 

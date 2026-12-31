@@ -1,11 +1,10 @@
 //! Finger input for gpui.
 //!
-//! [`TouchFeed`] passes each finger on the touchscreen to gpui as raw
-//! `PlatformInput::Touch` events, and gpui's recognizer (`gpui::gestures`) turns
-//! them into taps, pans with momentum and long presses. That recognizer follows
-//! one touch at a time, so `TouchFeed` resolves two-finger gestures itself: a
-//! two-finger tap becomes a secondary click, and a two-finger drag a single touch
-//! at the fingers' centroid.
+//! [`TouchFeed`] passes touchscreen fingers to gpui as raw
+//! `PlatformInput::Touch` events with monotonic `TouchId`s, palm rejection, and
+//! two-finger tap-to-secondary-click detection. Multi-finger drags are forwarded
+//! as separate touches so `gpui::Window` can group fingers that share a scroll
+//! region while letting fingers on different panels scroll independently.
 //!
 //! Each `AndroidWindowState` owns its own `TouchFeed`, so gestures in different
 //! windows can't interfere.
@@ -15,7 +14,7 @@ use std::mem;
 use std::time::{Duration, Instant};
 
 use android_activity::input::{MotionAction, ToolType};
-use gpui::{MouseButton, Pixels, PlatformInput, Point, TouchId, TouchPhase, point};
+use gpui::{MouseButton, Pixels, PlatformInput, Point, TouchId, TouchPhase};
 
 use crate::events::keyboard::modifiers_from_meta;
 use crate::events::mouse::{button_down, button_up};
@@ -34,8 +33,7 @@ struct OpenTouch {
     id: TouchId,
     start: Point<Pixels>,
     position: Point<Pixels>,
-    /// Whether the touch has left the touch slop around its start, which
-    /// makes it a pan in gpui's recognizer for good.
+    /// Whether the touch has left the touch slop around its start.
     left_slop: bool,
 }
 
@@ -46,7 +44,8 @@ enum TwoFingerGesture {
     None,
     /// A second finger landed while the first was still within the touch
     /// slop. The first finger's touch was cancelled, and nothing reaches
-    /// gpui until the fingers lift (a secondary click) or move (a pan).
+    /// gpui until the fingers lift (a secondary click) or move past the tap
+    /// slop (at which point both fingers are forwarded independently).
     Pending {
         /// Where the first finger landed: the secondary click goes there.
         anchor: Point<Pixels>,
@@ -55,10 +54,8 @@ enum TwoFingerGesture {
         fingers: [(i32, Point<Pixels>); 2],
         one_lifted: bool,
     },
-    /// The fingers moved: gpui sees one touch at their centroid.
-    Panning { touch: OpenTouch, fingers: [i32; 2] },
-    /// The two-finger gesture is over or became something else; the rest
-    /// of it doesn't reach gpui.
+    /// The two-finger gesture finished (for example after a two-finger tap or
+    /// palm rejection); remaining lifts don't reach gpui.
     Ignored,
 }
 
@@ -66,7 +63,6 @@ impl TwoFingerGesture {
     fn follows(&self, pointer_id: i32) -> bool {
         match self {
             Self::Pending { fingers, .. } => fingers.iter().any(|(id, _)| *id == pointer_id),
-            Self::Panning { fingers, .. } => fingers.contains(&pointer_id),
             Self::None | Self::Ignored => false,
         }
     }
@@ -112,7 +108,7 @@ impl TouchFeed {
                 if let Some(pointer) = event.pointers.get(event.action_index)
                     && !is_palm(pointer)
                 {
-                    self.pointer_down(pointer, now, &mut out);
+                    self.pointer_down(pointer, event, now, &mut out);
                 }
             }
             MotionAction::Move => {
@@ -170,10 +166,11 @@ impl TouchFeed {
     fn pointer_down(
         &mut self,
         pointer: &MotionPointer,
+        event: &Motion,
         now: Instant,
         out: &mut Vec<PlatformInput>,
     ) {
-        match self.two_finger {
+        match mem::take(&mut self.two_finger) {
             TwoFingerGesture::None => {
                 if let Some(first_pointer_id) = self.sole_touch_within_slop()
                     && let Some(first) = self.open_touches.remove(&first_pointer_id)
@@ -189,19 +186,32 @@ impl TouchFeed {
                         one_lifted: false,
                     };
                 } else {
-                    // gpui ignores it while it follows the first finger.
                     self.start(pointer, out);
                 }
             }
-            TwoFingerGesture::Pending { .. } | TwoFingerGesture::Panning { .. } => {
-                self.ignore_two_finger_gesture(out);
+            TwoFingerGesture::Pending {
+                fingers: pending_fingers,
+                one_lifted,
+                ..
+            } => {
+                if one_lifted {
+                    self.two_finger = TwoFingerGesture::Ignored;
+                } else {
+                    self.two_finger = TwoFingerGesture::None;
+                    self.release_pending_touches(event, pending_fingers, out);
+                    if !self.open_touches.contains_key(&pointer.id) {
+                        self.start(pointer, out);
+                    }
+                }
             }
-            TwoFingerGesture::Ignored => {}
+            TwoFingerGesture::Ignored => {
+                self.two_finger = TwoFingerGesture::Ignored;
+            }
         }
     }
 
     /// The Android pointer id of the only open touch, if it hasn't left the
-    /// touch slop.
+    /// touch slop yet.
     fn sole_touch_within_slop(&self) -> Option<i32> {
         if self.open_touches.len() != 1 {
             return None;
@@ -210,6 +220,37 @@ impl TouchFeed {
             .iter()
             .find(|(_, touch)| !touch.left_slop)
             .map(|(pointer_id, _)| *pointer_id)
+    }
+
+    fn release_pending_touches(
+        &mut self,
+        event: &Motion,
+        pending_fingers: [(i32, Point<Pixels>); 2],
+        out: &mut Vec<PlatformInput>,
+    ) {
+        let touch_slop = f64::from(self.touch_slop);
+        for (pointer_id, landing_point) in pending_fingers {
+            let Some(pointer) = event.pointers.iter().find(|p| p.id == pointer_id) else {
+                continue;
+            };
+            let Some(id) = self.allocate_touch_id() else {
+                continue;
+            };
+            let left_slop = (pointer.position - landing_point).magnitude() > touch_slop;
+            self.open_touches.insert(
+                pointer_id,
+                OpenTouch {
+                    id,
+                    start: landing_point,
+                    position: pointer.position,
+                    left_slop,
+                },
+            );
+            out.push(touch_input(id, TouchPhase::Started, landing_point));
+            if pointer.position != landing_point {
+                out.push(touch_input(id, TouchPhase::Moved, pointer.position));
+            }
+        }
     }
 
     fn pointers_moved(&mut self, event: &Motion, out: &mut Vec<PlatformInput>) {
@@ -242,47 +283,16 @@ impl TouchFeed {
                 if !moved {
                     return;
                 }
-                let fingers = [fingers[0].0, fingers[1].0];
+                let pending_fingers = *fingers;
                 let one_lifted = *one_lifted;
-                self.two_finger = if one_lifted {
-                    TwoFingerGesture::Ignored
+                if one_lifted {
+                    self.two_finger = TwoFingerGesture::Ignored;
                 } else {
-                    self.start_two_finger_pan(event, fingers, out)
-                };
-            }
-            TwoFingerGesture::Panning { touch, fingers } => {
-                if let Some(centroid) = centroid_of(&event.pointers, fingers)
-                    && centroid != touch.position
-                {
-                    touch.position = centroid;
-                    out.push(touch_input(touch.id, TouchPhase::Moved, centroid));
+                    self.two_finger = TwoFingerGesture::None;
+                    self.release_pending_touches(event, pending_fingers, out);
                 }
             }
             TwoFingerGesture::None | TwoFingerGesture::Ignored => {}
-        }
-    }
-
-    fn start_two_finger_pan(
-        &mut self,
-        event: &Motion,
-        fingers: [i32; 2],
-        out: &mut Vec<PlatformInput>,
-    ) -> TwoFingerGesture {
-        let Some(centroid) = centroid_of(&event.pointers, &fingers) else {
-            return TwoFingerGesture::Ignored;
-        };
-        let Some(id) = self.allocate_touch_id() else {
-            return TwoFingerGesture::Ignored;
-        };
-        out.push(touch_input(id, TouchPhase::Started, centroid));
-        TwoFingerGesture::Panning {
-            touch: OpenTouch {
-                id,
-                start: centroid,
-                position: centroid,
-                left_slop: false,
-            },
-            fingers,
         }
     }
 
@@ -305,7 +315,7 @@ impl TouchFeed {
             return;
         }
         if event.canceled {
-            self.ignore_two_finger_gesture(out);
+            self.two_finger = TwoFingerGesture::Ignored;
             return;
         }
         match &mut self.two_finger {
@@ -329,17 +339,21 @@ impl TouchFeed {
                     out.push(button_up(MouseButton::Right, anchor, modifiers, 1));
                 }
             }
-            TwoFingerGesture::Panning { touch, .. } => {
-                out.push(touch_input(touch.id, TouchPhase::Ended, touch.position));
-                self.two_finger = TwoFingerGesture::Ignored;
-            }
             TwoFingerGesture::None | TwoFingerGesture::Ignored => {}
         }
     }
 
-    /// Palms reach gpui as cancelled touches and end a two-finger gesture
-    /// they're part of.
+    /// Palms reach gpui as cancelled touches.
     fn reject_palms(&mut self, event: &Motion, out: &mut Vec<PlatformInput>) {
+        let palm_ids: Vec<i32> = event
+            .pointers
+            .iter()
+            .filter(|pointer| is_palm(pointer))
+            .map(|pointer| pointer.id)
+            .collect();
+        if palm_ids.is_empty() {
+            return;
+        }
         for pointer in event.pointers.iter().filter(|pointer| is_palm(pointer)) {
             if let Some(touch) = self.open_touches.remove(&pointer.id) {
                 out.push(touch_input(
@@ -348,17 +362,11 @@ impl TouchFeed {
                     pointer.position,
                 ));
             }
-            if self.two_finger.follows(pointer.id) {
-                self.ignore_two_finger_gesture(out);
-            }
         }
-    }
-
-    fn ignore_two_finger_gesture(&mut self, out: &mut Vec<PlatformInput>) {
-        if let TwoFingerGesture::Panning { touch, .. } =
-            mem::replace(&mut self.two_finger, TwoFingerGesture::Ignored)
+        if let TwoFingerGesture::Pending { fingers, .. } = &self.two_finger
+            && fingers.iter().any(|(id, _)| palm_ids.contains(id))
         {
-            out.push(touch_input(touch.id, TouchPhase::Cancelled, touch.position));
+            self.two_finger = TwoFingerGesture::Ignored;
         }
     }
 
@@ -366,21 +374,8 @@ impl TouchFeed {
         for (_, touch) in self.open_touches.drain() {
             out.push(touch_input(touch.id, TouchPhase::Cancelled, touch.position));
         }
-        if let TwoFingerGesture::Panning { touch, .. } = mem::take(&mut self.two_finger) {
-            out.push(touch_input(touch.id, TouchPhase::Cancelled, touch.position));
-        }
+        self.two_finger = TwoFingerGesture::None;
     }
-}
-
-/// The centroid of the given pointers, if the event has all of them.
-fn centroid_of(pointers: &[MotionPointer], pointer_ids: &[i32]) -> Option<Point<Pixels>> {
-    let mut sum = Point::<Pixels>::default();
-    for pointer_id in pointer_ids {
-        let pointer = pointers.iter().find(|pointer| pointer.id == *pointer_id)?;
-        sum = sum + pointer.position;
-    }
-    let count = pointer_ids.len() as f32;
-    (count > 0.0).then(|| point(sum.x / count, sum.y / count))
 }
 
 /// `MotionEvent.TOOL_TYPE_PALM`: the system decided this contact is a palm resting
@@ -596,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn two_finger_drag_pans_at_the_centroid() {
+    fn two_finger_drag_forwards_both_touches_independently() {
         let mut feed = feed();
         let now = Instant::now();
         feed.on_event(
@@ -617,33 +612,36 @@ mod tests {
         );
         assert_eq!(
             outputs(feed.on_event(&drag, now)),
-            [Output::Touch(1, TouchPhase::Started, (150.0, 130.0))]
-        );
-        let drag = event(
-            MotionAction::Move,
-            vec![finger(0, 100.0, 140.0), finger(1, 200.0, 140.0)],
-        );
-        assert_eq!(
-            outputs(feed.on_event(&drag, now)),
-            [Output::Touch(1, TouchPhase::Moved, (150.0, 140.0))]
+            [
+                Output::Touch(1, TouchPhase::Started, (100.0, 100.0)),
+                Output::Touch(1, TouchPhase::Moved, (100.0, 130.0)),
+                Output::Touch(2, TouchPhase::Started, (200.0, 100.0)),
+                Output::Touch(2, TouchPhase::Moved, (200.0, 130.0)),
+            ]
         );
         let first_up = event_at(
             MotionAction::PointerUp,
             0,
-            vec![finger(0, 100.0, 140.0), finger(1, 200.0, 140.0)],
+            vec![finger(0, 100.0, 130.0), finger(1, 200.0, 130.0)],
         );
         assert_eq!(
             outputs(feed.on_event(&first_up, now)),
-            [Output::Touch(1, TouchPhase::Ended, (150.0, 140.0))]
+            [Output::Touch(1, TouchPhase::Ended, (100.0, 130.0))]
         );
         let drag = event(MotionAction::Move, vec![finger(1, 200.0, 160.0)]);
-        assert!(outputs(feed.on_event(&drag, now)).is_empty());
+        assert_eq!(
+            outputs(feed.on_event(&drag, now)),
+            [Output::Touch(2, TouchPhase::Moved, (200.0, 160.0))]
+        );
         let last_up = event(MotionAction::Up, vec![finger(1, 200.0, 160.0)]);
-        assert!(outputs(feed.on_event(&last_up, now)).is_empty());
+        assert_eq!(
+            outputs(feed.on_event(&last_up, now)),
+            [Output::Touch(2, TouchPhase::Ended, (200.0, 160.0))]
+        );
     }
 
     #[test]
-    fn third_finger_cancels_the_pan() {
+    fn third_finger_releases_pending_and_forwards_independently() {
         let mut feed = feed();
         let now = Instant::now();
         feed.on_event(
@@ -658,35 +656,23 @@ mod tests {
             ),
             now,
         );
-        feed.on_event(
-            &event(
-                MotionAction::Move,
-                vec![finger(0, 100.0, 130.0), finger(1, 200.0, 130.0)],
-            ),
-            now,
-        );
         let third_down = event_at(
             MotionAction::PointerDown,
             2,
             vec![
-                finger(0, 100.0, 130.0),
-                finger(1, 200.0, 130.0),
-                finger(2, 300.0, 130.0),
+                finger(0, 100.0, 100.0),
+                finger(1, 200.0, 100.0),
+                finger(2, 300.0, 100.0),
             ],
         );
         assert_eq!(
             outputs(feed.on_event(&third_down, now)),
-            [Output::Touch(1, TouchPhase::Cancelled, (150.0, 130.0))]
+            [
+                Output::Touch(1, TouchPhase::Started, (100.0, 100.0)),
+                Output::Touch(2, TouchPhase::Started, (200.0, 100.0)),
+                Output::Touch(3, TouchPhase::Started, (300.0, 100.0)),
+            ]
         );
-        let drag = event(
-            MotionAction::Move,
-            vec![
-                finger(0, 100.0, 160.0),
-                finger(1, 200.0, 160.0),
-                finger(2, 300.0, 160.0),
-            ],
-        );
-        assert!(outputs(feed.on_event(&drag, now)).is_empty());
     }
 
     #[test]

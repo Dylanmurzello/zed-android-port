@@ -557,6 +557,118 @@ pub struct TabBarSettingsContent {
     pub show_pinned_tabs_in_separate_row: Option<bool>,
 }
 
+/// Display density override in DPI for Android (160 = 1.0x).
+/// `0` (and values below 80) uses the system display density.
+#[derive(
+    Copy,
+    Clone,
+    Default,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    MergeFrom,
+    JsonSchema,
+)]
+#[serde(transparent)]
+pub struct DisplayDpi(pub u32);
+
+impl From<u32> for DisplayDpi {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl std::fmt::Display for DisplayDpi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0 == 0 {
+            write!(f, "auto")
+        } else {
+            write!(f, "{}dpi", self.0)
+        }
+    }
+}
+
+impl std::str::FromStr for DisplayDpi {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let trimmed = input.trim();
+        if trimmed.eq_ignore_ascii_case("auto") {
+            return Ok(Self(0));
+        }
+        let numeric = trimmed
+            .strip_suffix("dpi")
+            .or_else(|| trimmed.strip_suffix("DPI"))
+            .unwrap_or(trimmed)
+            .trim();
+        numeric
+            .parse::<u32>()
+            .map(|value| Self(value.min(640)))
+            .map_err(|error| anyhow::anyhow!("failed to parse display DPI '{input}': {error}"))
+    }
+}
+
+/// Delay in milliseconds before an idle touch emits a synthetic hover event.
+/// `0` disables idle touch hover; capped at `5000` ms.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    MergeFrom,
+    JsonSchema,
+)]
+#[serde(transparent)]
+pub struct TouchHoverDelayMs(pub u32);
+
+impl From<u32> for TouchHoverDelayMs {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl std::fmt::Display for TouchHoverDelayMs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0 == 0 {
+            write!(f, "off")
+        } else {
+            write!(f, "{}ms", self.0)
+        }
+    }
+}
+
+impl std::str::FromStr for TouchHoverDelayMs {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let trimmed = input.trim();
+        if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("disabled") {
+            return Ok(Self(0));
+        }
+        let numeric = trimmed
+            .strip_suffix("ms")
+            .or_else(|| trimmed.strip_suffix("MS"))
+            .unwrap_or(trimmed)
+            .trim();
+        numeric
+            .parse::<u32>()
+            .map(|value| Self(value.min(5000)))
+            .map_err(|error| {
+                anyhow::anyhow!("failed to parse touch hover delay '{input}': {error}")
+            })
+    }
+}
+
 /// Settings specific to the Android port: touch / on-screen
 /// keyboard behavior that doesn't apply on other platforms.
 #[with_fallible_options]
@@ -564,11 +676,18 @@ pub struct TabBarSettingsContent {
 pub struct AndroidInputSettingsContent {
     /// Whether to enable the on-screen IME (soft keyboard) and the
     /// status bar keyboard button. Disable when relying on a
-    /// hardware keyboard, so the IME stops auto-showing on
-    /// text-input focus and the button is hidden.
+    /// hardware keyboard, so the IME stops showing and the button is hidden.
     ///
     /// Default: true
     pub on_screen_keyboard: Option<bool>,
+    /// Automatically show the on-screen keyboard when tapping an editable
+    /// field or focusing a single-line input. When off (and
+    /// `on_screen_keyboard` is on), the status bar keyboard button stays
+    /// available and the keyboard only opens when toggled manually.
+    /// Has no effect when `on_screen_keyboard` is off.
+    ///
+    /// Default: true
+    pub auto_show_on_screen_keyboard: Option<bool>,
     /// Render a Termux-style programming extras row above the
     /// soft keyboard with Esc, Tab, Ctrl, Alt, and arrow keys.
     /// Ctrl and Alt are sticky modifiers: tap once to apply to the
@@ -586,6 +705,20 @@ pub struct AndroidInputSettingsContent {
     ///
     /// Default: false
     pub invert_scroll: Option<bool>,
+    /// Override display density in DPI (160 = 1.0x, 240 = 1.5x, 320 = 2.0x).
+    /// Lower values make the entire UI smaller and give more screen space.
+    /// Set to `0` (`auto`) for the system default; values below 80 use the
+    /// system default. Clamped to at most 640 DPI.
+    ///
+    /// Default: 0 (system default)
+    pub display_dpi: Option<DisplayDpi>,
+    /// Delay in milliseconds before emitting a synthetic pointer hover event at
+    /// the last touch position when idle without a mouse or trackpad (e.g.
+    /// `1500` for 1.5 seconds). Set to `0` (`off`) to disable. Clamped to at
+    /// most 5000 ms.
+    ///
+    /// Default: 500
+    pub touch_hover_delay_ms: Option<TouchHoverDelayMs>,
 }
 
 /// Settings specific to the Android port: how the app behaves while

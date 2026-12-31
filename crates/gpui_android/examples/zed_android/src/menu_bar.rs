@@ -40,6 +40,10 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
     vec![gpui::KeyBinding::new("ctrl-alt-m", ToggleAppMenuBar, None)]
 }
 
+/// Below this logical width, collapse all app menus into a single overflow menu
+/// button so items never clip behind a phone's screen edge or camera punch-hole.
+const COMPACT_MENU_BREAKPOINT: Pixels = px(560.);
+
 pub struct MenuBar {
     hidden: bool,
     workspace: WeakEntity<Workspace>,
@@ -59,15 +63,19 @@ impl MenuBar {
         self.hidden = !self.hidden;
         cx.notify();
     }
+
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
+    }
 }
 
 impl Render for MenuBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.hidden {
             return div().into_any_element();
         }
 
-        let buttons = self.menu_names.iter().enumerate().map(|(index, name)| {
+        let build_button = |index: usize, name: &SharedString| {
             let workspace = self.workspace.clone();
             PopoverMenu::new(("zed-android-menubar", index))
                 .menu(move |window, cx| {
@@ -102,12 +110,166 @@ impl Render for MenuBar {
                         .style(ButtonStyle::Subtle),
                 )
                 .into_any_element()
-        });
+        };
+
+        let scale_factor = window.scale_factor();
+        let viewport_width = window.viewport_size().width;
+        let insets = window.insets();
+        let system_bar_top = gpui_android::primary_system_bar_top(scale_factor);
+        let top_cutout = (system_bar_top <= px(0.0))
+            .then(|| gpui_android::primary_top_cutout(scale_factor))
+            .flatten()
+            .filter(|cutout| !crate::header::is_wide_notch(*cutout, viewport_width));
+
+        let mut left_pad = px(8.0)
+            + insets.safe_area.left.max(if system_bar_top <= px(0.0) {
+                gpui::WindowInsets::corner_arc_inset(insets.corner_radii.top_left, px(4.0))
+            } else {
+                px(0.0)
+            });
+        let mut right_pad = px(8.0)
+            + insets.safe_area.right.max(if system_bar_top <= px(0.0) {
+                gpui::WindowInsets::corner_arc_inset(insets.corner_radii.top_right, px(4.0))
+            } else {
+                px(0.0)
+            });
+
+        let mut center_cutout = None;
+        if let Some(cutout) = top_cutout {
+            if cutout.right <= viewport_width * 0.25 {
+                left_pad = left_pad.max(cutout.right + px(6.0));
+            } else if cutout.left >= viewport_width * 0.75 {
+                right_pad = right_pad.max((viewport_width - cutout.left) + px(6.0));
+            } else {
+                center_cutout = Some(cutout);
+            }
+        }
+
+        if viewport_width < COMPACT_MENU_BREAKPOINT {
+            let workspace = self.workspace.clone();
+            let bar_height = center_cutout
+                .map(|cutout| cutout.bottom.max(px(24.0)).min(px(44.0)))
+                .unwrap_or(px(24.0));
+            let menu_button = PopoverMenu::new("zed-android-menubar-compact")
+                .menu(move |window, cx| {
+                    let active_focus = window.focused(cx).or_else(|| {
+                        workspace
+                            .read_with(cx, |workspace, cx| {
+                                let pane = workspace.active_pane().read(cx);
+                                pane.active_item()
+                                    .map(|item| item.item_focus_handle(cx))
+                                    .unwrap_or_else(|| pane.focus_handle(cx))
+                            })
+                            .ok()
+                    });
+                    let menus = app_menus(cx);
+                    Some(ContextMenu::build(window, cx, |mut menu_builder, _, _| {
+                        if let Some(focus) = &active_focus {
+                            menu_builder = menu_builder.context(focus.clone());
+                        }
+                        for menu in menus {
+                            let owned = menu.owned();
+                            let focus = active_focus.clone();
+                            menu_builder = menu_builder.submenu(
+                                owned.name.clone(),
+                                move |sub_menu, _window, _cx| {
+                                    add_items(sub_menu, owned.items.clone(), focus.clone())
+                                },
+                            );
+                        }
+                        menu_builder
+                    }))
+                })
+                .trigger(
+                    Button::new("zed-android-menubar-compact-trigger", "Menu")
+                        .start_icon(Icon::new(IconName::Menu).size(IconSize::Small))
+                        .label_size(LabelSize::Small)
+                        .style(ButtonStyle::Subtle),
+                );
+            return h_flex()
+                .w_full()
+                .h(bar_height)
+                .pl(left_pad)
+                .pr(right_pad)
+                .items_center()
+                .bg(cx.theme().colors().title_bar_background)
+                .child(menu_button)
+                .into_any_element();
+        }
+
+        if let Some(cutout) = center_cutout {
+            let bar_height = cutout.bottom.max(px(24.0)).min(px(44.0));
+            let gap_padding = px(6.0);
+            let cutout_gap = (cutout.right - cutout.left) + gap_padding * 2.0;
+            let left_budget = (cutout.left - gap_padding - left_pad).max(px(0.0));
+
+            let mut used = px(0.0);
+            let mut split_index = 0;
+            for (index, name) in self.menu_names.iter().enumerate() {
+                let estimated_width = px(name.len() as f32 * 7.0 + 14.0);
+                let spacing = if index == 0 { px(0.0) } else { px(8.0) };
+                if used + spacing + estimated_width <= left_budget
+                    || (index == 0 && left_budget >= px(40.0))
+                {
+                    used += spacing + estimated_width;
+                    split_index = index + 1;
+                } else {
+                    break;
+                }
+            }
+
+            let left_buttons = self
+                .menu_names
+                .iter()
+                .enumerate()
+                .take(split_index)
+                .map(|(index, name)| build_button(index, name));
+            let right_buttons = self
+                .menu_names
+                .iter()
+                .enumerate()
+                .skip(split_index)
+                .map(|(index, name)| build_button(index, name));
+
+            return h_flex()
+                .w_full()
+                .h(bar_height)
+                .pl(left_pad)
+                .pr(right_pad)
+                .items_center()
+                .bg(cx.theme().colors().title_bar_background)
+                .child(
+                    h_flex()
+                        .w(left_budget)
+                        .gap_2()
+                        .items_center()
+                        .overflow_x_hidden()
+                        .children(left_buttons),
+                )
+                .child(div().w(cutout_gap).flex_shrink_0())
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .items_center()
+                        .overflow_x_hidden()
+                        .children(right_buttons),
+                )
+                .into_any_element();
+        }
+
+        let buttons = self
+            .menu_names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| build_button(index, name));
 
         h_flex()
             .w_full()
             .h_6()
-            .px_2()
+            .pl(left_pad)
+            .pr(right_pad)
             .gap_3()
             .items_center()
             .bg(cx.theme().colors().title_bar_background)

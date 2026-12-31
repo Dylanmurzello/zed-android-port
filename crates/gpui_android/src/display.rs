@@ -1,7 +1,37 @@
-use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, point, px, size};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
+
+use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, point, px, size};
 use uuid::Uuid;
+
+pub(crate) const MIN_OVERRIDE_DPI: u32 = 80;
+pub(crate) const MAX_OVERRIDE_DPI: u32 = 640;
+
+static DISPLAY_DPI_OVERRIDE: AtomicU32 = AtomicU32::new(0);
+static DISPLAY_DPI_CHANGED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_display_dpi_override(dpi: u32) {
+    let normalized = if dpi < MIN_OVERRIDE_DPI {
+        0
+    } else {
+        dpi.min(MAX_OVERRIDE_DPI)
+    };
+    let previous = DISPLAY_DPI_OVERRIDE.swap(normalized, Ordering::AcqRel);
+    if previous != normalized {
+        DISPLAY_DPI_CHANGED.store(true, Ordering::Release);
+        crate::platform::wake_run_loop();
+    }
+}
+
+pub(crate) fn display_dpi_override() -> Option<u32> {
+    let dpi = DISPLAY_DPI_OVERRIDE.load(Ordering::Acquire);
+    (dpi >= MIN_OVERRIDE_DPI).then_some(dpi.min(MAX_OVERRIDE_DPI))
+}
+
+pub(crate) fn take_display_dpi_changed() -> bool {
+    DISPLAY_DPI_CHANGED.swap(false, Ordering::AcqRel)
+}
 
 pub(crate) struct AndroidDisplay;
 

@@ -391,7 +391,7 @@ impl EditorElement {
                                 && !editor.read_only(cx)
                                 && position_map.text_hitbox.is_hovered(window)
                             {
-                                window.request_virtual_keyboard();
+                                window.request_virtual_keyboard_auto();
                             }
                         }),
                         MouseButton::Right => editor.update(cx, |editor, cx| {
@@ -568,6 +568,8 @@ impl EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        #[cfg(target_os = "android")]
+        window.register_scroll_region(layout.hitbox.id);
         window.on_mouse_event({
             let position_map = layout.position_map.clone();
             let editor = self.editor.clone();

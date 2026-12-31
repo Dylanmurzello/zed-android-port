@@ -1048,7 +1048,7 @@ impl TerminalElement {
                 // requests the keyboard, which reopens it after a dismissal.
                 #[cfg(target_os = "android")]
                 if !terminal_view.read(cx).is_read_only() {
-                    window.request_virtual_keyboard();
+                    window.request_virtual_keyboard_auto();
                 }
             }
         });

@@ -72,6 +72,7 @@ pub(crate) struct Callbacks {
     pub(crate) appearance_changed: Option<Box<dyn FnMut()>>,
     pub(crate) visibility_change: Option<Box<dyn FnMut(WindowVisibility)>>,
     pub(crate) insets_changed: Option<Box<dyn FnMut(WindowInsets)>>,
+    pub(crate) back_handler: Option<Box<dyn FnMut()>>,
 }
 
 pub(crate) struct AndroidWindowState {
@@ -199,6 +200,7 @@ impl AndroidWindowState {
 
     fn window_insets(&self) -> WindowInsets {
         let insets = self.insets;
+        let bottom_corners_active = insets.obscured_bottom == 0;
         WindowInsets {
             safe_area: Edges {
                 top: self.to_logical(insets.safe_area_top),
@@ -211,7 +213,20 @@ impl AndroidWindowState {
             // Consumed, as `adjustResize` consumes it: the layout area
             // already ends above the keyboard.
             ime: Edges::default(),
-            corner_radii: Corners::default(),
+            corner_radii: Corners {
+                top_left: self.to_logical(insets.corner_top_left),
+                top_right: self.to_logical(insets.corner_top_right),
+                bottom_right: if bottom_corners_active {
+                    self.to_logical(insets.corner_bottom_right)
+                } else {
+                    Pixels::ZERO
+                },
+                bottom_left: if bottom_corners_active {
+                    self.to_logical(insets.corner_bottom_left)
+                } else {
+                    Pixels::ZERO
+                },
+            },
         }
     }
 }
@@ -400,6 +415,44 @@ impl AndroidWindowStatePtr {
         self.notify_resize();
     }
 
+    /// Applies a new logical scale factor without changing the physical surface
+    /// size, re-emitting resize and insets callbacks so the whole UI re-lays out.
+    pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
+        let should_notify = {
+            let mut state = self.state.borrow_mut();
+            let previous_scale = state.scale_factor;
+            if (previous_scale - scale_factor).abs() < f32::EPSILON {
+                return;
+            }
+            state.scale_factor = scale_factor;
+            let (width, height) = if let Some(native_window) = state.native_window.as_ref() {
+                (native_window.width() as f32, native_window.height() as f32)
+            } else {
+                (
+                    state.bounds.size.width.as_f32() * previous_scale,
+                    state.bounds.size.height.as_f32() * previous_scale,
+                )
+            };
+            state.bounds = Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: size(px(width / scale_factor), px(height / scale_factor)),
+            };
+            state.force_render = true;
+            !state.closed
+        };
+        if !should_notify {
+            return;
+        }
+        self.notify_resize();
+        let callback = self.callbacks.borrow_mut().insets_changed.take();
+        if let Some(mut callback) = callback {
+            let window_insets = self.state.borrow().window_insets();
+            callback(window_insets);
+            self.callbacks.borrow_mut().insets_changed = Some(callback);
+        }
+        request_frame_callback();
+    }
+
     /// Records the insets the window's Activity reported. While the keyboard
     /// slides, each frame resizes gpui's layout area, like a live window
     /// resize; the surface stays as it is.
@@ -450,6 +503,33 @@ impl AndroidWindowStatePtr {
             let window_insets = self.state.borrow().window_insets();
             callback(window_insets);
             self.callbacks.borrow_mut().insets_changed = Some(callback);
+        }
+    }
+
+    /// Handles a system back press/gesture for this window.
+    pub(crate) fn handle_back_pressed(&self) {
+        if crate::ime::soft_keyboard_visible() {
+            let (extra_window_id, android_app) = {
+                let state = self.state.borrow();
+                (state.extra_window_id, state.android_app.clone())
+            };
+            crate::ime::request_keyboard(&android_app, extra_window_id, false);
+            return;
+        }
+        let callback = self.callbacks.borrow_mut().back_handler.take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.callbacks.borrow_mut().back_handler = Some(callback);
+            return;
+        }
+        let (extra_window_id, android_app) = {
+            let state = self.state.borrow();
+            (state.extra_window_id, state.android_app.clone())
+        };
+        if let Some(window_id) = extra_window_id {
+            crate::multi_window::finish_extra_activity(&android_app, window_id);
+        } else {
+            crate::move_to_background();
         }
     }
 
@@ -921,6 +1001,12 @@ impl PlatformWindow for AndroidWindow {
     fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {
         self.ptr.callbacks.borrow_mut().insets_changed = Some(callback);
     }
+
+    fn set_back_handler(&self, callback: Box<dyn FnMut()>) {
+        self.ptr.callbacks.borrow_mut().back_handler = Some(callback);
+    }
+
+    fn set_back_enabled(&self, _enabled: bool) {}
 
     fn show_soft_keyboard(&self) {
         self.request_soft_keyboard(true);

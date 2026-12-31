@@ -27,6 +27,8 @@ use crate::{
     WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
 
+#[cfg(target_os = "android")]
+use crate::TouchId;
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
 use anyhow::{Context as _, Result, anyhow};
@@ -750,6 +752,52 @@ pub(crate) struct CursorStyleRequest {
     pub(crate) style: CursorStyle,
 }
 
+#[cfg(target_os = "android")]
+static ANDROID_AUTO_SHOW_SOFT_KEYBOARD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// Controls whether automatic focus and tap requests show the virtual keyboard on Android.
+#[cfg(target_os = "android")]
+pub fn set_android_auto_show_soft_keyboard(enabled: bool) {
+    ANDROID_AUTO_SHOW_SOFT_KEYBOARD.store(enabled, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_TOUCH_HOVER_DELAY_MS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(500);
+
+#[cfg(target_os = "android")]
+pub fn set_android_touch_hover_delay_ms(delay_ms: u32) {
+    ANDROID_TOUCH_HOVER_DELAY_MS.store(delay_ms.min(5000), std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(target_os = "android")]
+struct AndroidTouchGroup {
+    virtual_id: TouchId,
+    recognizer: TouchGestureRecognizer,
+    region_anchor: Point<Pixels>,
+    region_key: Option<u64>,
+    fingers: Vec<(TouchId, Point<Pixels>)>,
+    last_centroid: Point<Pixels>,
+    virtual_position: Point<Pixels>,
+    long_press_timer: Option<Task<()>>,
+    long_press_capture: Option<EntityId>,
+    long_press_drag: bool,
+}
+
+#[cfg(target_os = "android")]
+fn android_touch_centroid(fingers: &[(TouchId, Point<Pixels>)]) -> Option<Point<Pixels>> {
+    if fingers.is_empty() {
+        return None;
+    }
+    let mut sum = Point::default();
+    for (_, position) in fingers {
+        sum = sum + *position;
+    }
+    let count = fingers.len() as f32;
+    Some(point(sum.x / count, sum.y / count))
+}
+
 #[derive(Default, Eq, PartialEq)]
 pub(crate) struct HitTest {
     pub(crate) ids: SmallVec<[HitboxId; 8]>,
@@ -1061,6 +1109,8 @@ pub(crate) struct Frame {
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
+    #[cfg(target_os = "android")]
+    pub(crate) scroll_region_hitboxes: Vec<(HitboxId, u64)>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -1090,6 +1140,8 @@ pub(crate) struct PaintIndex {
     mouse_listeners_index: usize,
     input_handlers_index: usize,
     cursor_styles_index: usize,
+    #[cfg(target_os = "android")]
+    scroll_region_hitboxes_index: usize,
     accessed_element_states_index: usize,
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
@@ -1117,6 +1169,8 @@ impl Frame {
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
             cursor_styles: Vec::new(),
+            #[cfg(target_os = "android")]
+            scroll_region_hitboxes: Vec::new(),
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
@@ -1141,6 +1195,8 @@ impl Frame {
         self.input_handlers.clear();
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
+        #[cfg(target_os = "android")]
+        self.scroll_region_hitboxes.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
@@ -1297,6 +1353,18 @@ pub struct Window {
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
+    #[cfg(target_os = "android")]
+    android_touch_tuning: GestureTuning,
+    #[cfg(target_os = "android")]
+    android_touch_groups: Vec<AndroidTouchGroup>,
+    #[cfg(target_os = "android")]
+    next_virtual_touch_id: u64,
+    #[cfg(target_os = "android")]
+    android_momentum_scheduled: bool,
+    #[cfg(target_os = "android")]
+    touch_hover_timer: Option<Task<()>>,
+    #[cfg(target_os = "android")]
+    glyph_paint_cache: FxHashMap<RenderGlyphParams, Option<(Point<DevicePixels>, AtlasTile)>>,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
@@ -2453,6 +2521,21 @@ impl Window {
                     .gestures()
                     .map_or_else(GestureTuning::default, |gestures| gestures.tuning()),
             ),
+            #[cfg(target_os = "android")]
+            android_touch_tuning: cx
+                .platform
+                .gestures()
+                .map_or_else(GestureTuning::default, |gestures| gestures.tuning()),
+            #[cfg(target_os = "android")]
+            android_touch_groups: Vec::new(),
+            #[cfg(target_os = "android")]
+            next_virtual_touch_id: 0,
+            #[cfg(target_os = "android")]
+            android_momentum_scheduled: false,
+            #[cfg(target_os = "android")]
+            touch_hover_timer: None,
+            #[cfg(target_os = "android")]
+            glyph_paint_cache: FxHashMap::default(),
             touch_prediction_enabled: true,
             long_press_timer: None,
             long_press_capture: None,
@@ -3316,6 +3399,17 @@ impl Window {
         self.platform_window.show_soft_keyboard();
     }
 
+    /// Requests the virtual keyboard automatically on focus or tap. On Android,
+    /// this is a no-op when automatic soft-keyboard showing is disabled so the
+    /// keyboard only opens from explicit requests such as the status bar button.
+    pub fn request_virtual_keyboard_auto(&self) {
+        #[cfg(target_os = "android")]
+        if !ANDROID_AUTO_SHOW_SOFT_KEYBOARD.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        self.request_virtual_keyboard();
+    }
+
     /// Requests dismissal of the virtual keyboard without changing GPUI focus.
     pub fn dismiss_virtual_keyboard(&self) {
         self.platform_window.hide_soft_keyboard();
@@ -3687,7 +3781,7 @@ impl Window {
     }
 
     #[inline]
-    fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
+    pub(crate) fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
         ContentMask {
             bounds: self.cover_bounds(self.content_mask().bounds),
         }
@@ -3886,6 +3980,8 @@ impl Window {
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
         self.next_frame.clear();
+        #[cfg(target_os = "android")]
+        self.glyph_paint_cache.clear();
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -4438,6 +4534,8 @@ impl Window {
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
             cursor_styles_index: self.next_frame.cursor_styles.len(),
+            #[cfg(target_os = "android")]
+            scroll_region_hitboxes_index: self.next_frame.scroll_region_hitboxes.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
@@ -4458,6 +4556,13 @@ impl Window {
                 [range.start.cursor_styles_index..range.end.cursor_styles_index]
                 .iter()
                 .cloned(),
+        );
+        #[cfg(target_os = "android")]
+        self.next_frame.scroll_region_hitboxes.extend(
+            self.rendered_frame.scroll_region_hitboxes
+                [range.start.scroll_region_hitboxes_index..range.end.scroll_region_hitboxes_index]
+                .iter()
+                .copied(),
         );
         self.next_frame.input_handlers.extend(
             self.rendered_frame.input_handlers
@@ -5246,20 +5351,47 @@ impl Window {
     /// This method is only useful if you need to paint a single glyph that has already been shaped.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
-    pub fn paint_glyph(
+    #[cfg(target_os = "android")]
+    fn resolve_glyph_tile(
+        &mut self,
+        params: &RenderGlyphParams,
+    ) -> Result<Option<(Point<DevicePixels>, AtlasTile)>> {
+        if let Some(cached) = self.glyph_paint_cache.get(params) {
+            return Ok(cached.clone());
+        }
+        let raster_bounds = self.text_system().raster_bounds(params)?;
+        let entry = if raster_bounds.is_zero() {
+            None
+        } else {
+            let tile = self
+                .sprite_atlas
+                .get_or_insert_with(params.clone().into(), &mut || {
+                    let (size, bytes) = self.text_system().rasterize_glyph(params)?;
+                    Ok(Some((size, Cow::Owned(bytes))))
+                })?
+                .expect("Callback above only errors or returns Some");
+            Some((raster_bounds.origin, tile))
+        };
+        self.glyph_paint_cache.insert(params.clone(), entry.clone());
+        Ok(entry)
+    }
+
+    #[cfg(target_os = "android")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_glyph_cached(
         &mut self,
         origin: Point<Pixels>,
         font_id: FontId,
         glyph_id: GlyphId,
         font_size: Pixels,
         color: Hsla,
+        element_opacity: f32,
+        scale_factor: f32,
+        subpixel_rendering: bool,
+        dilation: u8,
+        content_mask: ContentMask<ScaledPixels>,
     ) -> Result<()> {
-        self.invalidator.debug_assert_paint();
-
-        let element_opacity = self.element_opacity();
-        let scale_factor = self.scale_factor();
         let glyph_origin = origin.scale(scale_factor);
-
         let quantized_origin = Point::new(
             round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
                 / SUBPIXEL_VARIANTS_X as f32,
@@ -5271,8 +5403,6 @@ impl Window {
             (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
         );
         let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
-        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
-        let dilation = self.text_system().glyph_dilation_for_color(color);
         let params = RenderGlyphParams {
             font_id,
             glyph_id,
@@ -5284,21 +5414,11 @@ impl Window {
             dilation,
         };
 
-        let raster_bounds = self.text_system().raster_bounds(&params)?;
-        if !raster_bounds.is_zero() {
-            let tile = self
-                .sprite_atlas
-                .get_or_insert_with(params.clone().into(), &mut || {
-                    let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
-                    Ok(Some((size, Cow::Owned(bytes))))
-                })?
-                .expect("Callback above only errors or returns Some");
+        if let Some((raster_origin, tile)) = self.resolve_glyph_tile(&params)? {
             let bounds = Bounds {
-                origin: integer_origin + raster_bounds.origin.map(Into::into),
+                origin: integer_origin + raster_origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
             };
-            let content_mask = self.snapped_content_mask();
-
             if subpixel_rendering {
                 self.next_frame.scene.insert_primitive(SubpixelSprite {
                     order: 0,
@@ -5324,7 +5444,103 @@ impl Window {
         Ok(())
     }
 
-    fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
+    pub fn paint_glyph(
+        &mut self,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        color: Hsla,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        let element_opacity = self.element_opacity();
+        let scale_factor = self.scale_factor();
+        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
+        let dilation = self.text_system().glyph_dilation_for_color(color);
+        let content_mask = self.snapped_content_mask();
+        #[cfg(target_os = "android")]
+        {
+            return self.paint_glyph_cached(
+                origin,
+                font_id,
+                glyph_id,
+                font_size,
+                color,
+                element_opacity,
+                scale_factor,
+                subpixel_rendering,
+                dilation,
+                content_mask,
+            );
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let glyph_origin = origin.scale(scale_factor);
+
+            let quantized_origin = Point::new(
+                round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
+                    / SUBPIXEL_VARIANTS_X as f32,
+                round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
+                    / SUBPIXEL_VARIANTS_Y as f32,
+            );
+            let subpixel_variant = Point::new(
+                (quantized_origin.x.fract() * SUBPIXEL_VARIANTS_X as f32) as u8,
+                (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
+            );
+            let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
+            let params = RenderGlyphParams {
+                font_id,
+                glyph_id,
+                font_size,
+                subpixel_variant,
+                scale_factor,
+                is_emoji: false,
+                subpixel_rendering,
+                dilation,
+            };
+
+            let raster_bounds = self.text_system().raster_bounds(&params)?;
+            if !raster_bounds.is_zero() {
+                let tile = self
+                    .sprite_atlas
+                    .get_or_insert_with(params.clone().into(), &mut || {
+                        let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                        Ok(Some((size, Cow::Owned(bytes))))
+                    })?
+                    .expect("Callback above only errors or returns Some");
+                let bounds = Bounds {
+                    origin: integer_origin + raster_bounds.origin.map(Into::into),
+                    size: tile.bounds.size.map(Into::into),
+                };
+
+                if subpixel_rendering {
+                    self.next_frame.scene.insert_primitive(SubpixelSprite {
+                        order: 0,
+                        pad: 0,
+                        bounds,
+                        content_mask,
+                        color: color.opacity(element_opacity),
+                        tile,
+                        transformation: TransformationMatrix::unit(),
+                    });
+                } else {
+                    self.next_frame.scene.insert_primitive(MonochromeSprite {
+                        order: 0,
+                        animation: SpriteAnimationId::NONE,
+                        bounds,
+                        content_mask,
+                        color: color.opacity(element_opacity),
+                        tile,
+                        transformation: TransformationMatrix::unit(),
+                    });
+                }
+            }
+            Ok(())
+        }
+    }
+
+    pub(crate) fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
         // Checked first because it's cheap, while some platforms lock the window to read its
         // background appearance, and this runs for every glyph.
         if !self.platform_window.is_subpixel_rendering_supported() {
@@ -5376,18 +5592,27 @@ impl Window {
             dilation: 0,
         };
 
-        let raster_bounds = self.text_system().raster_bounds(&params)?;
-        if !raster_bounds.is_zero() {
-            let tile = self
-                .sprite_atlas
-                .get_or_insert_with(params.clone().into(), &mut || {
-                    let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
-                    Ok(Some((size, Cow::Owned(bytes))))
-                })?
-                .expect("Callback above only errors or returns Some");
-
+        #[cfg(target_os = "android")]
+        let resolved = self.resolve_glyph_tile(&params)?;
+        #[cfg(not(target_os = "android"))]
+        let resolved = {
+            let raster_bounds = self.text_system().raster_bounds(&params)?;
+            if raster_bounds.is_zero() {
+                None
+            } else {
+                let tile = self
+                    .sprite_atlas
+                    .get_or_insert_with(params.clone().into(), &mut || {
+                        let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                        Ok(Some((size, Cow::Owned(bytes))))
+                    })?
+                    .expect("Callback above only errors or returns Some");
+                Some((raster_bounds.origin, tile))
+            }
+        };
+        if let Some((raster_origin, tile)) = resolved {
             let bounds = Bounds {
-                origin: integer_origin + raster_bounds.origin.map(Into::into),
+                origin: integer_origin + raster_origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
             };
             let content_mask = self.snapped_content_mask();
@@ -6092,16 +6317,22 @@ impl Window {
             // Track the mouse position with our own state, since accessing the platform
             // API for the mouse position can only occur on the main thread.
             PlatformInput::MouseMove(mouse_move) => {
+                #[cfg(target_os = "android")]
+                self.touch_hover_timer.take();
                 self.mouse_position = mouse_move.position;
                 self.modifiers = mouse_move.modifiers;
                 PlatformInput::MouseMove(mouse_move)
             }
             PlatformInput::MouseDown(mouse_down) => {
+                #[cfg(target_os = "android")]
+                self.touch_hover_timer.take();
                 self.mouse_position = mouse_down.position;
                 self.modifiers = mouse_down.modifiers;
                 PlatformInput::MouseDown(mouse_down)
             }
             PlatformInput::MouseUp(mouse_up) => {
+                #[cfg(target_os = "android")]
+                self.touch_hover_timer.take();
                 self.mouse_position = mouse_up.position;
                 self.modifiers = mouse_up.modifiers;
                 PlatformInput::MouseUp(mouse_up)
@@ -6119,6 +6350,8 @@ impl Window {
                 PlatformInput::ModifiersChanged(modifiers_changed)
             }
             PlatformInput::Scroll(scroll_wheel) => {
+                #[cfg(target_os = "android")]
+                self.touch_hover_timer.take();
                 self.mouse_position = scroll_wheel.position;
                 self.modifiers = scroll_wheel.modifiers;
                 PlatformInput::Scroll(scroll_wheel)
@@ -6283,6 +6516,20 @@ impl Window {
         self.touch_prediction_enabled = enabled;
     }
 
+    /// Records a hitbox that handles scroll events so Android multi-touch can
+    /// group fingers that share a scrollable region while letting fingers on
+    /// different panels scroll independently.
+    #[cfg(target_os = "android")]
+    pub fn register_scroll_region(&mut self, hitbox_id: HitboxId) {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.current_view().hash(&mut hasher);
+        self.element_id_stack.hash().hash(&mut hasher);
+        self.next_frame
+            .scroll_region_hitboxes
+            .push((hitbox_id, hasher.finish()));
+    }
+
     /// Runs the portable gesture recognizer over a raw touch event and
     /// dispatches whatever it resolves (scroll steps, synthesized taps)
     /// through the ordinary mouse-event path.
@@ -6291,38 +6538,493 @@ impl Window {
         if !self.touch_prediction_enabled {
             event.predicted_position = None;
         }
-        let recognized_gestures = self.touch_gestures.handle_event(&event);
-        if event.phase == crate::TouchPhase::Started
-            && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
+        #[cfg(target_os = "android")]
         {
-            self.dispatch_recognized_touch_gesture(touch_drag, cx);
+            self.dispatch_android_touch_event(&event, cx);
+            return;
         }
-        if event.phase == crate::TouchPhase::Started
-            && self.touch_gestures.pending_long_press().is_some()
+        #[cfg(not(target_os = "android"))]
         {
-            self.long_press_capture = None;
+            let recognized_gestures = self.touch_gestures.handle_event(&event);
+            if event.phase == crate::TouchPhase::Started
+                && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
+            {
+                self.dispatch_recognized_touch_gesture(touch_drag, cx);
+            }
+            if event.phase == crate::TouchPhase::Started
+                && self.touch_gestures.pending_long_press().is_some()
+            {
+                self.long_press_capture = None;
+            }
+            let mut tapped = false;
+            for gesture in recognized_gestures {
+                tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
+                self.dispatch_recognized_touch_gesture(gesture, cx);
+            }
+            if event.phase == crate::TouchPhase::Started {
+                self.schedule_long_press_timer(cx);
+            } else if self.touch_gestures.pending_long_press().is_none() {
+                self.long_press_timer.take();
+            }
+            // The platform's touch-release handler may inspect the input handler
+            // as soon as this dispatch returns (the web platform decides virtual
+            // keyboard visibility there, inside the user gesture). Input handlers
+            // are registered during draw, so draw now to make them reflect any
+            // focus change the tap just caused.
+            if tapped && self.invalidator.is_dirty() {
+                self.draw(cx).clear(cx);
+            }
+            if self.touch_gestures.has_momentum() {
+                self.schedule_touch_momentum_tick();
+            }
         }
+    }
+
+    #[cfg(target_os = "android")]
+    fn scroll_region_key_in_frame(frame: &Frame, position: Point<Pixels>) -> Option<u64> {
+        let hit_test = frame.hit_test(position);
+        hit_test.ids.iter().copied().find_map(|id| {
+            frame
+                .scroll_region_hitboxes
+                .iter()
+                .find(|(region_id, _)| *region_id == id)
+                .map(|(_, key)| *key)
+        })
+    }
+
+    #[cfg(target_os = "android")]
+    fn android_group_index_by_virtual_id(&self, virtual_id: TouchId) -> Option<usize> {
+        self.android_touch_groups
+            .iter()
+            .position(|group| group.virtual_id == virtual_id)
+    }
+
+    #[cfg(target_os = "android")]
+    fn dispatch_android_touch_event(&mut self, event: &TouchEvent, cx: &mut App) {
         let mut tapped = false;
-        for gesture in recognized_gestures {
-            tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
-            self.dispatch_recognized_touch_gesture(gesture, cx);
+        match event.phase {
+            crate::TouchPhase::Started => {
+                let new_region_key =
+                    Self::scroll_region_key_in_frame(&self.rendered_frame, event.position);
+                if new_region_key.is_some() {
+                    let active_same_region = self.android_touch_groups.iter().position(|group| {
+                        !group.fingers.is_empty() && group.region_key == new_region_key
+                    });
+                    if let Some(group_index) = active_same_region {
+                        let group = &mut self.android_touch_groups[group_index];
+                        group.fingers.push((event.id, event.position));
+                        if let Some(centroid) = android_touch_centroid(&group.fingers) {
+                            group.last_centroid = centroid;
+                        }
+                        return;
+                    }
+                }
+
+                // Reuse a coasting momentum-only group on the same region so
+                // touching a flinging panel catches its own fling without
+                // stopping other panels' flings.
+                let momentum_same_region = new_region_key.and_then(|_| {
+                    self.android_touch_groups.iter().position(|group| {
+                        group.fingers.is_empty()
+                            && group.recognizer.has_momentum()
+                            && group.region_key == new_region_key
+                    })
+                });
+                let virtual_id = if let Some(group_index) = momentum_same_region {
+                    let group = &mut self.android_touch_groups[group_index];
+                    group.region_anchor = event.position;
+                    group.region_key = new_region_key;
+                    group.fingers.push((event.id, event.position));
+                    group.last_centroid = event.position;
+                    group.virtual_position = event.position;
+                    group.virtual_id
+                } else {
+                    let virtual_id = TouchId(self.next_virtual_touch_id);
+                    self.next_virtual_touch_id = self.next_virtual_touch_id.saturating_add(1);
+                    self.android_touch_groups.push(AndroidTouchGroup {
+                        virtual_id,
+                        recognizer: TouchGestureRecognizer::new(self.android_touch_tuning),
+                        region_anchor: event.position,
+                        region_key: new_region_key,
+                        fingers: vec![(event.id, event.position)],
+                        last_centroid: event.position,
+                        virtual_position: event.position,
+                        long_press_timer: None,
+                        long_press_capture: None,
+                        long_press_drag: false,
+                    });
+                    virtual_id
+                };
+
+                let synthetic = TouchEvent {
+                    id: virtual_id,
+                    phase: crate::TouchPhase::Started,
+                    position: event.position,
+                    predicted_position: event.predicted_position,
+                    force: event.force,
+                };
+                let (recognized, touch_drag, pending_long_press) = {
+                    let Some(group_index) = self.android_group_index_by_virtual_id(virtual_id)
+                    else {
+                        return;
+                    };
+                    let group = &mut self.android_touch_groups[group_index];
+                    let recognized = group.recognizer.handle_event(&synthetic);
+                    let touch_drag = group.recognizer.offer_touch_drag(virtual_id);
+                    let pending_long_press = group.recognizer.pending_long_press().is_some();
+                    if pending_long_press {
+                        group.long_press_capture = None;
+                    }
+                    (recognized, touch_drag, pending_long_press)
+                };
+                if let Some(touch_drag) = touch_drag {
+                    self.dispatch_android_recognized_touch_gesture(virtual_id, touch_drag, cx);
+                }
+                for gesture in recognized {
+                    tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
+                    self.dispatch_android_recognized_touch_gesture(virtual_id, gesture, cx);
+                }
+                if pending_long_press {
+                    self.schedule_android_long_press_timer(virtual_id, cx);
+                }
+                self.touch_hover_timer.take();
+            }
+            crate::TouchPhase::Moved => {
+                self.touch_hover_timer.take();
+                let Some(group_index) = self
+                    .android_touch_groups
+                    .iter()
+                    .position(|group| group.fingers.iter().any(|(id, _)| *id == event.id))
+                else {
+                    return;
+                };
+                let (virtual_id, recognized) = {
+                    let group = &mut self.android_touch_groups[group_index];
+                    if let Some((_, position)) =
+                        group.fingers.iter_mut().find(|(id, _)| *id == event.id)
+                    {
+                        *position = event.position;
+                    }
+                    let Some(new_centroid) = android_touch_centroid(&group.fingers) else {
+                        return;
+                    };
+                    let delta = new_centroid - group.last_centroid;
+                    if delta == Point::default() {
+                        return;
+                    }
+                    group.last_centroid = new_centroid;
+                    group.virtual_position = group.virtual_position + delta;
+                    let synthetic = TouchEvent {
+                        id: group.virtual_id,
+                        phase: crate::TouchPhase::Moved,
+                        position: group.virtual_position,
+                        predicted_position: None,
+                        force: event.force,
+                    };
+                    let recognized = group.recognizer.handle_event(&synthetic);
+                    if group.recognizer.pending_long_press().is_none() {
+                        group.long_press_timer.take();
+                    }
+                    (group.virtual_id, recognized)
+                };
+                for gesture in recognized {
+                    tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
+                    self.dispatch_android_recognized_touch_gesture(virtual_id, gesture, cx);
+                }
+            }
+            crate::TouchPhase::Ended | crate::TouchPhase::Cancelled => {
+                let Some(group_index) = self
+                    .android_touch_groups
+                    .iter()
+                    .position(|group| group.fingers.iter().any(|(id, _)| *id == event.id))
+                else {
+                    return;
+                };
+                let virtual_id_and_recognized = {
+                    let group = &mut self.android_touch_groups[group_index];
+                    group.fingers.retain(|(id, _)| *id != event.id);
+                    if !group.fingers.is_empty() {
+                        if let Some(centroid) = android_touch_centroid(&group.fingers) {
+                            group.last_centroid = centroid;
+                        }
+                        None
+                    } else {
+                        group.long_press_timer.take();
+                        let synthetic = TouchEvent {
+                            id: group.virtual_id,
+                            phase: event.phase,
+                            position: group.virtual_position,
+                            predicted_position: None,
+                            force: event.force,
+                        };
+                        let recognized = group.recognizer.handle_event(&synthetic);
+                        Some((group.virtual_id, recognized))
+                    }
+                };
+                if let Some((virtual_id, recognized)) = virtual_id_and_recognized {
+                    for gesture in recognized {
+                        tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
+                        self.dispatch_android_recognized_touch_gesture(virtual_id, gesture, cx);
+                    }
+                }
+                self.prune_idle_android_touch_groups();
+                if event.phase == crate::TouchPhase::Ended
+                    && tapped
+                    && self
+                        .android_touch_groups
+                        .iter()
+                        .all(|group| group.fingers.is_empty() && !group.recognizer.has_momentum())
+                {
+                    self.schedule_android_touch_hover_timer(event.position, cx);
+                } else if event.phase == crate::TouchPhase::Cancelled {
+                    self.touch_hover_timer.take();
+                }
+            }
         }
-        if event.phase == crate::TouchPhase::Started {
-            self.schedule_long_press_timer(cx);
-        } else if self.touch_gestures.pending_long_press().is_none() {
-            self.long_press_timer.take();
-        }
-        // The platform's touch-release handler may inspect the input handler
-        // as soon as this dispatch returns (the web platform decides virtual
-        // keyboard visibility there, inside the user gesture). Input handlers
-        // are registered during draw, so draw now to make them reflect any
-        // focus change the tap just caused.
         if tapped && self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
         }
-        if self.touch_gestures.has_momentum() {
-            self.schedule_touch_momentum_tick();
+        if self
+            .android_touch_groups
+            .iter()
+            .any(|group| group.recognizer.has_momentum())
+        {
+            self.schedule_android_touch_momentum_tick();
         }
+    }
+
+    #[cfg(target_os = "android")]
+    fn prune_idle_android_touch_groups(&mut self) {
+        self.android_touch_groups
+            .retain(|group| !group.fingers.is_empty() || group.recognizer.has_momentum());
+    }
+
+    #[cfg(target_os = "android")]
+    fn dispatch_android_recognized_touch_gesture(
+        &mut self,
+        virtual_id: TouchId,
+        gesture: RecognizedTouchGesture,
+        cx: &mut App,
+    ) {
+        match gesture {
+            RecognizedTouchGesture::Scroll(scroll_wheel) => {
+                self.mouse_position = scroll_wheel.position;
+                cx.propagate_event = true;
+                self.dispatch_mouse_event(&scroll_wheel, cx);
+            }
+            RecognizedTouchGesture::Tap { down, up } => {
+                let (down, up) = (
+                    crate::MouseDownEvent {
+                        modifiers: self.modifiers,
+                        ..down
+                    },
+                    MouseUpEvent {
+                        modifiers: self.modifiers,
+                        ..up
+                    },
+                );
+                self.mouse_position = up.position;
+                cx.propagate_event = true;
+                self.dispatch_mouse_event(&down, cx);
+                cx.propagate_event = true;
+                self.dispatch_mouse_event(&up, cx);
+            }
+            RecognizedTouchGesture::TouchDrag(touch_drag) => {
+                self.mouse_position = touch_drag.start_position;
+                cx.propagate_event = true;
+                self.default_prevented = false;
+                let started = touch_drag.phase == crate::TouchPhase::Started;
+                self.dispatch_mouse_event(&touch_drag, cx);
+                if started
+                    && let Some(group_index) = self.android_group_index_by_virtual_id(virtual_id)
+                {
+                    self.android_touch_groups[group_index]
+                        .recognizer
+                        .resolve_touch_drag(self.default_prevented);
+                }
+            }
+            RecognizedTouchGesture::LongPress(long_press) => {
+                let (saved_capture, saved_drag) = self
+                    .android_group_index_by_virtual_id(virtual_id)
+                    .map(|idx| {
+                        let group = &mut self.android_touch_groups[idx];
+                        (
+                            group.long_press_capture.take(),
+                            mem::replace(&mut group.long_press_drag, false),
+                        )
+                    })
+                    .unwrap_or((None, false));
+                let previous_capture = mem::replace(&mut self.long_press_capture, saved_capture);
+                let previous_drag = mem::replace(&mut self.long_press_drag, saved_drag);
+
+                self.mouse_position = if long_press.phase == crate::TouchPhase::Started {
+                    long_press.start_position
+                } else {
+                    long_press.position
+                };
+                cx.propagate_event = true;
+                self.default_prevented = false;
+                let mut handled_as_drag = false;
+                if self.long_press_drag {
+                    self.dispatch_long_press_drag(&long_press, cx);
+                    handled_as_drag = true;
+                }
+                if !handled_as_drag {
+                    let started = long_press.phase == crate::TouchPhase::Started;
+                    let ended = matches!(
+                        long_press.phase,
+                        crate::TouchPhase::Ended | crate::TouchPhase::Cancelled
+                    );
+                    self.dispatch_mouse_event(&long_press, cx);
+                    if started {
+                        let claimed = self.default_prevented;
+                        if let Some(group_index) =
+                            self.android_group_index_by_virtual_id(virtual_id)
+                        {
+                            self.android_touch_groups[group_index]
+                                .recognizer
+                                .resolve_long_press(claimed);
+                        }
+                        if !claimed {
+                            self.long_press_capture = None;
+                        }
+                        if self.long_press_drag {
+                            self.dispatch_long_press_drag(&long_press, cx);
+                        }
+                    }
+                    if ended {
+                        self.long_press_capture = None;
+                    }
+                }
+
+                let next_capture = mem::replace(&mut self.long_press_capture, previous_capture);
+                let next_drag = mem::replace(&mut self.long_press_drag, previous_drag);
+                if let Some(group_index) = self.android_group_index_by_virtual_id(virtual_id) {
+                    let group = &mut self.android_touch_groups[group_index];
+                    group.long_press_capture = next_capture;
+                    group.long_press_drag = next_drag;
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn schedule_android_touch_hover_timer(&mut self, position: Point<Pixels>, cx: &mut App) {
+        self.touch_hover_timer.take();
+        if self.last_input_modality != InputModality::Touch {
+            return;
+        }
+        let delay_ms = ANDROID_TOUCH_HOVER_DELAY_MS.load(std::sync::atomic::Ordering::Acquire);
+        if delay_ms == 0 {
+            return;
+        }
+        let duration = Duration::from_millis(u64::from(delay_ms.min(5000)));
+        let task = self.spawn(cx, async move |cx| {
+            cx.background_executor.timer(duration).await;
+            cx.update(move |window, cx| {
+                window.touch_hover_timer.take();
+                if window.last_input_modality != InputModality::Touch {
+                    return;
+                }
+                window.mouse_position = position;
+                let move_event = MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers: window.modifiers,
+                };
+                window.dispatch_mouse_event(&move_event, cx);
+                window.refresh();
+            })
+            .with_context(|| {
+                format!(
+                    "handling touch hover timer for window {:?}",
+                    cx.window_handle().window_id()
+                )
+            })
+            .log_err();
+        });
+        self.touch_hover_timer = Some(task);
+    }
+
+    #[cfg(target_os = "android")]
+    fn schedule_android_long_press_timer(&mut self, virtual_id: TouchId, cx: &mut App) {
+        let Some(group_index) = self.android_group_index_by_virtual_id(virtual_id) else {
+            return;
+        };
+        self.android_touch_groups[group_index]
+            .long_press_timer
+            .take();
+        let Some((touch_id, duration)) = self.android_touch_groups[group_index]
+            .recognizer
+            .pending_long_press()
+        else {
+            return;
+        };
+        let task = self.spawn(cx, async move |cx| {
+            cx.background_executor.timer(duration).await;
+            cx.update(move |window, cx| {
+                let gesture = window
+                    .android_group_index_by_virtual_id(virtual_id)
+                    .and_then(|group_index| {
+                        let group = &mut window.android_touch_groups[group_index];
+                        group.long_press_timer.take();
+                        group.recognizer.offer_long_press(touch_id)
+                    });
+                if let Some(gesture) = gesture {
+                    window.dispatch_android_recognized_touch_gesture(virtual_id, gesture, cx);
+                }
+            })
+            .with_context(|| {
+                format!(
+                    "handling long-press timer for window {:?}",
+                    cx.window_handle().window_id()
+                )
+            })
+            .log_err();
+        });
+        if let Some(group_index) = self.android_group_index_by_virtual_id(virtual_id) {
+            self.android_touch_groups[group_index].long_press_timer = Some(task);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn schedule_android_touch_momentum_tick(&mut self) {
+        if self.android_momentum_scheduled {
+            return;
+        }
+        self.android_momentum_scheduled = true;
+        self.on_next_frame(|window, cx| {
+            window.android_momentum_scheduled = false;
+            let mut ticks: SmallVec<[(TouchId, RecognizedTouchGesture); 4]> = SmallVec::new();
+            for group in &mut window.android_touch_groups {
+                if !group.recognizer.has_momentum() {
+                    continue;
+                }
+                let current_region_key =
+                    Self::scroll_region_key_in_frame(&window.rendered_frame, group.region_anchor);
+                if current_region_key != group.region_key {
+                    // Drop momentum if the scrollable region under this fling's
+                    // origin disappeared (e.g. a hover popover or modal closed)
+                    // so remaining velocity never dumps into the view beneath.
+                    group.recognizer.cancel_momentum();
+                    continue;
+                }
+                if let Some(gesture) = group.recognizer.tick_momentum() {
+                    ticks.push((group.virtual_id, gesture));
+                }
+            }
+            for (virtual_id, gesture) in ticks {
+                window.dispatch_android_recognized_touch_gesture(virtual_id, gesture, cx);
+            }
+            window.prune_idle_android_touch_groups();
+            if window
+                .android_touch_groups
+                .iter()
+                .any(|group| group.recognizer.has_momentum())
+            {
+                window.schedule_android_touch_momentum_tick();
+            }
+        });
     }
 
     fn dispatch_recognized_touch_gesture(&mut self, gesture: RecognizedTouchGesture, cx: &mut App) {
@@ -7450,6 +8152,16 @@ impl Window {
         }
     }
 
+    /// Dispatches `action` synchronously to the focused node and returns
+    /// whether a handler stopped propagation (handled it).
+    #[cfg(target_os = "android")]
+    pub fn dispatch_action_handled(&mut self, action: &dyn Action, cx: &mut App) -> bool {
+        let focus_id = self.focused(cx).map(|handle| handle.id);
+        let node_id = self.focus_node_id_in_rendered_frame(focus_id);
+        self.dispatch_action_on_node(node_id, action, cx);
+        !cx.propagate_event
+    }
+
     /// Register a callback that can interrupt the closing of the current window based the returned boolean.
     /// If the callback returns false, the window won't be closed.
     pub fn on_window_should_close(
@@ -7461,6 +8173,27 @@ impl Window {
         self.platform_window.on_should_close(Box::new(move || {
             cx.update(|window, cx| f(window, cx)).unwrap_or(true)
         }))
+    }
+
+    /// Registers a handler invoked when the system back button or gesture fires
+    /// on Android.
+    #[cfg(target_os = "android")]
+    pub fn on_system_back(
+        &self,
+        cx: &App,
+        mut handler: impl FnMut(&mut Window, &mut App) + 'static,
+    ) {
+        let mut cx = self.to_async(cx);
+        self.platform_window.set_back_handler(Box::new(move || {
+            cx.update(|window, cx| handler(window, cx))
+                .with_context(|| {
+                    format!(
+                        "handling system back for window {:?}",
+                        cx.window_handle().window_id()
+                    )
+                })
+                .log_err();
+        }));
     }
 
     /// Register an action listener on this node for the next frame. The type of action

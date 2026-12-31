@@ -3089,6 +3089,9 @@ impl Render for KeybindingEditorModal {
 
         v_flex()
             .w(rems(34.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .elevation_3(cx)
             .key_context(key_context)
             .on_action(cx.listener(Self::confirm))

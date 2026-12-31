@@ -109,6 +109,9 @@ impl Render for ZedPredictModal {
             .key_context("ZedPredictModal")
             .relative()
             .w(px(550.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .h_full()
             .max_h(max_height)
             .p_1()

@@ -324,7 +324,7 @@ impl Focusable for TitleBar {
 }
 
 impl Render for TitleBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let restricted = self.render_restricted_mode(cx);
         let noexec = self.render_noexec_banner(cx);
         let remote_pill = self.render_remote_project_connection(cx);
@@ -332,10 +332,53 @@ impl Render for TitleBar {
         let update_button = app_updater::render_update_button(cx);
         let chevron = self.render_chevron(cx);
 
+        let scale_factor = window.scale_factor();
+        let viewport_width = window.viewport_size().width;
+        let insets = window.insets();
+        let system_bar_top = gpui_android::primary_system_bar_top(scale_factor);
+        let menu_hidden = self
+            .menu_bar
+            .read_with(cx, |bar, _| bar.is_hidden())
+            .unwrap_or(true);
+        let top_corners_apply = menu_hidden && system_bar_top <= gpui::px(0.0);
+
+        let mut left_pad = gpui::px(8.0)
+            + insets.safe_area.left.max(if top_corners_apply {
+                gpui::WindowInsets::corner_arc_inset(insets.corner_radii.top_left, gpui::px(4.0))
+            } else {
+                gpui::px(0.0)
+            });
+        let mut right_pad = gpui::px(8.0)
+            + insets.safe_area.right.max(if top_corners_apply {
+                gpui::WindowInsets::corner_arc_inset(insets.corner_radii.top_right, gpui::px(4.0))
+            } else {
+                gpui::px(0.0)
+            });
+
+        let mut top_pad = gpui::px(0.0);
+        if system_bar_top <= gpui::px(0.0)
+            && let Some(cutout) = gpui_android::primary_top_cutout(scale_factor)
+            && !crate::header::is_wide_notch(cutout, viewport_width)
+        {
+            if menu_hidden {
+                if cutout.right <= viewport_width * 0.25 {
+                    left_pad = left_pad.max(cutout.right + gpui::px(6.0));
+                } else if cutout.left >= viewport_width * 0.75 {
+                    right_pad = right_pad.max((viewport_width - cutout.left) + gpui::px(6.0));
+                } else {
+                    top_pad = cutout.bottom;
+                }
+            } else if cutout.bottom > gpui::px(44.0) {
+                top_pad = cutout.bottom - gpui::px(44.0);
+            }
+        }
+
         h_flex()
             .w_full()
-            .h_6()
-            .px_2()
+            .min_h_6()
+            .pt(top_pad)
+            .pl(left_pad)
+            .pr(right_pad)
             .gap_2()
             .items_center()
             .bg(cx.theme().colors().title_bar_background)

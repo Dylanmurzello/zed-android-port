@@ -29,11 +29,19 @@ fn dominant_axis(delta: Point<Pixels>) -> Axis {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn lock_delta_to_axis(delta: &mut Point<Pixels>, axis: Axis) {
     match axis {
         Axis::Vertical => delta.x = Pixels::ZERO,
         Axis::Horizontal => delta.y = Pixels::ZERO,
     }
+}
+
+fn lock_touch_pan_delta(delta: &mut Point<Pixels>, axis: Axis) {
+    #[cfg(not(target_os = "android"))]
+    lock_delta_to_axis(delta, axis);
+    #[cfg(target_os = "android")]
+    let _ = (delta, axis);
 }
 
 fn movements_oppose(left: Point<Pixels>, right: Point<Pixels>) -> bool {
@@ -57,48 +65,63 @@ impl OngoingScroll {
     }
 
     fn filter_at(&mut self, delta: &mut Point<Pixels>, touch_phase: TouchPhase, now: Instant) {
-        const UNLOCK_PERCENT: f32 = 1.9;
-        const UNLOCK_LOWER_BOUND: Pixels = px(6.);
-
-        if matches!(touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-            self.last_event = None;
+        #[cfg(target_os = "android")]
+        {
+            self.last_event = if matches!(touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                None
+            } else {
+                Some(now)
+            };
             self.axis = None;
+            let _ = delta;
             return;
         }
 
-        let x = delta.x.abs();
-        let y = delta.y.abs();
-        if x.is_zero() && y.is_zero() {
-            if touch_phase == TouchPhase::Started {
+        #[cfg(not(target_os = "android"))]
+        {
+            const UNLOCK_PERCENT: f32 = 1.9;
+            const UNLOCK_LOWER_BOUND: Pixels = px(6.);
+
+            if matches!(touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 self.last_event = None;
                 self.axis = None;
+                return;
             }
-            return;
-        }
 
-        let starts_new_gesture = touch_phase == TouchPhase::Started
-            || self
-                .last_event
-                .is_none_or(|last_event| now.duration_since(last_event) >= SCROLL_EVENT_SEPARATION);
-        let mut axis = self.axis;
-        if starts_new_gesture {
-            axis = Some(dominant_axis(*delta));
-        } else if x.max(y) >= UNLOCK_LOWER_BOUND {
-            match axis {
-                Some(Axis::Vertical) if x > y && x >= y * UNLOCK_PERCENT => {
-                    axis = None;
+            let x = delta.x.abs();
+            let y = delta.y.abs();
+            if x.is_zero() && y.is_zero() {
+                if touch_phase == TouchPhase::Started {
+                    self.last_event = None;
+                    self.axis = None;
                 }
-                Some(Axis::Horizontal) if y > x && y >= x * UNLOCK_PERCENT => {
-                    axis = None;
-                }
-                _ => {}
+                return;
             }
-        }
 
-        self.last_event = Some(now);
-        self.axis = axis;
-        if let Some(axis) = axis {
-            lock_delta_to_axis(delta, axis);
+            let starts_new_gesture = touch_phase == TouchPhase::Started
+                || self.last_event.is_none_or(|last_event| {
+                    now.duration_since(last_event) >= SCROLL_EVENT_SEPARATION
+                });
+            let mut axis = self.axis;
+            if starts_new_gesture {
+                axis = Some(dominant_axis(*delta));
+            } else if x.max(y) >= UNLOCK_LOWER_BOUND {
+                match axis {
+                    Some(Axis::Vertical) if x > y && x >= y * UNLOCK_PERCENT => {
+                        axis = None;
+                    }
+                    Some(Axis::Horizontal) if y > x && y >= x * UNLOCK_PERCENT => {
+                        axis = None;
+                    }
+                    _ => {}
+                }
+            }
+
+            self.last_event = Some(now);
+            self.axis = axis;
+            if let Some(axis) = axis {
+                lock_delta_to_axis(delta, axis);
+            }
         }
     }
 }
@@ -700,13 +723,13 @@ impl TouchGestureRecognizer {
                         let mut target = event.predicted_position.unwrap_or(event.position);
                         let axis = dominant_axis(accumulated);
                         let mut delta = target - touch.start_position;
-                        lock_delta_to_axis(&mut delta, axis);
+                        lock_touch_pan_delta(&mut delta, axis);
                         touch.last_movement = accumulated;
-                        lock_delta_to_axis(&mut touch.last_movement, axis);
+                        lock_touch_pan_delta(&mut touch.last_movement, axis);
                         if movements_oppose(delta, touch.last_movement) {
                             target = event.position;
                             delta = accumulated;
-                            lock_delta_to_axis(&mut delta, axis);
+                            lock_touch_pan_delta(&mut delta, axis);
                         }
                         touch.emitted_position = target;
                         recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
@@ -738,7 +761,7 @@ impl TouchGestureRecognizer {
                 }
                 TouchGestureState::Panning { mut touch, axis } if touch.id == event.id => {
                     let mut raw_delta = event.position - touch.last_position;
-                    lock_delta_to_axis(&mut raw_delta, axis);
+                    lock_touch_pan_delta(&mut raw_delta, axis);
                     if raw_delta != Point::default() {
                         touch.last_movement = raw_delta;
                     }
@@ -746,14 +769,14 @@ impl TouchGestureRecognizer {
                     touch.last_position = event.position;
                     let mut target = event.predicted_position.unwrap_or(event.position);
                     let mut delta = target - touch.emitted_position;
-                    lock_delta_to_axis(&mut delta, axis);
+                    lock_touch_pan_delta(&mut delta, axis);
                     // Prediction error must not reverse content while the raw
                     // touch still advances. Fall back to the raw position so a
                     // real finger reversal remains responsive.
                     if movements_oppose(delta, touch.last_movement) {
                         target = event.position;
                         delta = target - touch.emitted_position;
-                        lock_delta_to_axis(&mut delta, axis);
+                        lock_touch_pan_delta(&mut delta, axis);
                         if movements_oppose(delta, touch.last_movement) {
                             target = touch.emitted_position;
                             delta = Point::default();
@@ -847,13 +870,14 @@ impl TouchGestureRecognizer {
                     } else {
                         touch.velocity_tracker.velocity()
                     };
+                    #[cfg(not(target_os = "android"))]
                     match axis {
                         Axis::Vertical => velocity.x = 0.,
                         Axis::Horizontal => velocity.y = 0.,
                     }
                     let speed = (velocity.x.powi(2) + velocity.y.powi(2)).sqrt();
                     let mut release_delta = event.position - touch.emitted_position;
-                    lock_delta_to_axis(&mut release_delta, axis);
+                    lock_touch_pan_delta(&mut release_delta, axis);
                     if speed >= self.tuning.min_fling_velocity {
                         let direction = point(velocity.x / speed, velocity.y / speed);
                         let speed = speed.min(MAX_FLING_VELOCITY);
@@ -1025,6 +1049,11 @@ impl TouchGestureRecognizer {
 
     pub(crate) fn has_momentum(&self) -> bool {
         self.momentum.is_some()
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn cancel_momentum(&mut self) {
+        self.momentum = None;
     }
 
     /// Advances post-fling momentum by one frame, returning the scroll step

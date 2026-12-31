@@ -1608,6 +1608,9 @@ impl InfoPopover {
                 *keyboard_grace = false;
                 cx.stop_propagation();
             })
+            .when(cfg!(target_os = "android"), |this| {
+                this.on_scroll(|_, _, cx| cx.stop_propagation())
+            })
             .when_some(debugger_hover.as_ref(), |this, view| {
                 this.child(view.update(cx, |view, cx| view.render_header(cx).into_any_element()))
             })
@@ -1759,6 +1762,9 @@ impl DiagnosticPopover {
                 let mut keyboard_grace = keyboard_grace.borrow_mut();
                 *keyboard_grace = false;
                 cx.stop_propagation();
+            })
+            .when(cfg!(target_os = "android"), |this| {
+                this.on_scroll(|_, _, cx| cx.stop_propagation())
             })
             .child(
                 div()

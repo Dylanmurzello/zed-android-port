@@ -109,6 +109,21 @@ thread_local! {
 /// run of frames; after a longer gap it follows an idle pause.
 const FRAME_RUN_GAP: Duration = Duration::from_millis(50);
 
+static BACK_PRESSES: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zdroid_NativeBridge_nativeOnBackPressed<'local>(
+    _env: jni::JNIEnv<'local>,
+    _bridge: jni::objects::JObject<'local>,
+    window_id: i64,
+) {
+    BACK_PRESSES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(window_id as u64);
+    wake_run_loop();
+}
+
 pub(crate) fn wake_run_loop() {
     if let Some(waker) = RUN_LOOP_WAKER
         .lock()
@@ -514,12 +529,34 @@ impl AndroidPlatform {
         Some(crate::multi_window::LaunchSize { width, height })
     }
 
-    /// Read the device's display density and convert to a scale factor.
-    /// Android reports density in dpi where 160 dpi = 1.0x, so 336 dpi
-    /// becomes ~2.1x. Falls back to 1.0 if the density isn't yet
-    /// reported (e.g. very early in startup before the first config arrives).
+    /// Read the effective display scale factor: the user's `display_dpi`
+    /// override when set (80..=640 DPI, i.e. 0.5x..=4.0x), otherwise the
+    /// device's reported density (160 dpi = 1.0x), falling back to 1.0.
     fn compute_scale_factor(&self) -> f32 {
+        if let Some(dpi) = crate::display::display_dpi_override() {
+            return (dpi as f32 / 160.0).clamp(0.5, 4.0);
+        }
         self.config_scale_factor().unwrap_or(1.0)
+    }
+
+    fn apply_display_dpi(&self) {
+        if !crate::display::take_display_dpi_changed() {
+            return;
+        }
+        let scale_factor = self.compute_scale_factor();
+        let windows: Vec<_> = {
+            let common = self.common.borrow();
+            common
+                .window
+                .iter()
+                .chain(common.extra_windows.values())
+                .cloned()
+                .collect()
+        };
+        log::info!("AndroidPlatform: applying display scale factor {scale_factor}");
+        for window_ptr in windows {
+            window_ptr.set_scale_factor(scale_factor);
+        }
     }
 
     fn config_scale_factor(&self) -> Option<f32> {
@@ -698,6 +735,27 @@ impl AndroidPlatform {
     }
 
     /// Hands each window the insets its Activity last reported.
+    fn drain_back_presses(&self) {
+        let presses: Vec<u64> = BACK_PRESSES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        for window_id in presses {
+            let target = {
+                let common = self.common.borrow();
+                if window_id == crate::insets::PRIMARY_WINDOW_ID {
+                    common.window.clone()
+                } else {
+                    common.extra_windows.get(&window_id).cloned()
+                }
+            };
+            if let Some(window_ptr) = target {
+                window_ptr.handle_back_pressed();
+            }
+        }
+    }
+
     fn apply_window_insets(&self) {
         if !crate::insets::take_changed() {
             return;
@@ -1595,6 +1653,8 @@ impl Platform for AndroidPlatform {
             self.deliver_power_mode_change();
 
             self.apply_window_insets();
+            self.apply_display_dpi();
+            self.drain_back_presses();
 
             // Drain JNI-side IME events (commit/composition/key/delete
             // delivered by `ZdroidInputConnection` on Android's UI

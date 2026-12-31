@@ -8978,6 +8978,13 @@ impl Workspace {
         self.modal_layer.read(cx).has_active_modal()
     }
 
+    #[cfg(target_os = "android")]
+    pub fn active_modal_contains_focus(&self, window: &Window, cx: &App) -> bool {
+        self.modal_layer
+            .read(cx)
+            .active_modal_contains_focus(window, cx)
+    }
+
     pub fn active_modal<V: ManagedView + 'static>(&self, cx: &App) -> Option<Entity<V>> {
         self.modal_layer.read(cx).active_modal()
     }
@@ -9164,6 +9171,15 @@ impl Workspace {
                     let size = size_state
                         .and_then(|state| state.size)
                         .unwrap_or_else(|| panel.default_size(window, cx));
+                    #[cfg(target_os = "android")]
+                    let size = {
+                        let viewport_width = window.viewport_size().width;
+                        if viewport_width < px(600.) {
+                            size.min((viewport_width * 0.72).max(px(180.)))
+                        } else {
+                            size
+                        }
+                    };
                     container = container.w(size);
                     // Allow the fixed-width dock to shrink when there isn't
                     // enough space (e.g. when the sidebar is open). The
@@ -9173,12 +9189,31 @@ impl Workspace {
                     style.flex_shrink = Some(1.0);
                 }
                 if let Some(min) = min_size {
+                    #[cfg(target_os = "android")]
+                    let min = {
+                        let viewport_width = window.viewport_size().width;
+                        if viewport_width < px(600.) {
+                            min.min(viewport_width * 0.55)
+                        } else {
+                            min
+                        }
+                    };
                     container = container.min_w(min);
                 }
             } else {
                 let size = size_state
                     .and_then(|state| state.size)
                     .unwrap_or_else(|| panel.default_size(window, cx));
+                #[cfg(target_os = "android")]
+                let size = {
+                    let viewport_height = window.viewport_size().height;
+                    let viewport_width = window.viewport_size().width;
+                    if viewport_width < px(600.) {
+                        size.min((viewport_height * 0.5).max(px(120.)))
+                    } else {
+                        size
+                    }
+                };
                 container = container.h(size);
             }
         }

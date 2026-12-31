@@ -1115,6 +1115,9 @@ impl Render for ConfigureContextServerModal {
         div()
             .elevation_3(cx)
             .w(rems(40.))
+            .when(cfg!(target_os = "android"), |this| {
+                this.max_w(window.viewport_size().width * 0.95)
+            })
             .key_context("ConfigureContextServerModal")
             .on_action(
                 cx.listener(|this, _: &menu::Cancel, _window, cx| this.cancel(&menu::Cancel, cx)),

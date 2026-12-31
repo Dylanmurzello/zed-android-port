@@ -274,10 +274,17 @@ impl ModalLayer {
     pub fn has_active_modal(&self) -> bool {
         self.active_modal.is_some()
     }
+
+    #[cfg(target_os = "android")]
+    pub fn active_modal_contains_focus(&self, window: &Window, cx: &App) -> bool {
+        self.active_modal
+            .as_ref()
+            .is_some_and(|active_modal| active_modal.focus_handle.contains_focused(window, cx))
+    }
 }
 
 impl Render for ModalLayer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(active_modal) = &self.active_modal else {
             return div().into_any_element();
         };
@@ -307,6 +314,9 @@ impl Render for ModalLayer {
                     .child(
                         h_flex()
                             .occlude()
+                            .when(cfg!(target_os = "android"), |this| {
+                                this.max_w(window.viewport_size().width * 0.95)
+                            })
                             .child(active_modal.modal.view())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();

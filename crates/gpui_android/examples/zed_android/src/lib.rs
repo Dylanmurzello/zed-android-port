@@ -892,6 +892,56 @@ fn boot(
     theme_settings::init(theme::LoadThemes::All(Box::new(assets::Assets)), cx);
     editor::init(cx);
     android_input::keep_cursor_on_screen_when_window_shrinks(cx);
+    cx.observe_new(|_: &mut workspace::Workspace, window, cx| {
+        let Some(window) = window else {
+            return;
+        };
+        let fallback_workspace = cx.entity().downgrade();
+        window.on_system_back(cx, move |window, cx| {
+            let active_workspace = window
+                .root::<MultiWorkspace>()
+                .flatten()
+                .map(|multi_workspace| multi_workspace.read(cx).workspace().clone())
+                .or_else(|| fallback_workspace.upgrade());
+            let (has_modal, modal_focused) = active_workspace
+                .as_ref()
+                .map(|workspace| {
+                    let has_modal = workspace
+                        .update(cx, |workspace, cx| workspace.has_active_modal(window, cx));
+                    let modal_focused = has_modal
+                        && workspace
+                            .read(cx)
+                            .active_modal_contains_focus(window, cx);
+                    (has_modal, modal_focused)
+                })
+                .unwrap_or((false, false));
+
+            if has_modal && !modal_focused {
+                info!("zed_android: system back closing unfocused modal");
+                if let Some(workspace) = active_workspace {
+                    workspace.update(cx, |workspace, cx| workspace.hide_modal(window, cx));
+                }
+                return;
+            }
+
+            let handled = window.dispatch_action_handled(&menu::Cancel, cx);
+            info!(
+                "zed_android: system back has_modal={has_modal} modal_focused={modal_focused} handled={handled} focused={:?}",
+                window.focused(cx)
+            );
+            if handled {
+                return;
+            }
+            if has_modal {
+                if let Some(workspace) = active_workspace {
+                    workspace.update(cx, |workspace, cx| workspace.hide_modal(window, cx));
+                }
+                return;
+            }
+            gpui_android::move_to_background();
+        });
+    })
+    .detach();
 
     cx.set_global(onboarding::AndroidBasicsSections(vec![
         android_input::render_onboarding_section,
@@ -979,8 +1029,11 @@ fn boot(
     let push_android_input_atomics = |cx: &gpui::App| {
         let android_input = android_input::AndroidInputSettings::get_global(cx);
         gpui_android::set_on_screen_keyboard_enabled(android_input.on_screen_keyboard);
+        gpui::set_android_auto_show_soft_keyboard(android_input.auto_show_on_screen_keyboard);
         gpui_android::set_programming_extras_row_enabled(android_input.programming_extras_row);
         gpui_android::set_invert_scroll(android_input.invert_scroll);
+        gpui_android::set_display_dpi(android_input.display_dpi);
+        gpui::set_android_touch_hover_delay_ms(android_input.touch_hover_delay_ms);
     };
     push_android_input_atomics(cx);
     cx.observe_global::<SettingsStore>(move |cx| {
@@ -1529,8 +1582,9 @@ fn show_path_prompt(path_prompt: gpui_android::PathPrompt, cx: &mut App) {
                         cx,
                     )
                     .show_hidden();
-                    let picker = Picker::uniform_list(delegate, window, cx);
+                    let mut picker = Picker::uniform_list(delegate, window, cx);
                     picker.set_query(&query, window, cx);
+                    picker.update_matches(query, window, cx);
                     picker
                 });
             });

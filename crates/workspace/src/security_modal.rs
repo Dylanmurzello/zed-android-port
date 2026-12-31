@@ -168,6 +168,9 @@ impl Render for SecurityModal {
                                                 };
                                                 Some(
                                                     h_flex()
+                                                        .when(cfg!(target_os = "android"), |this| {
+                                                            this.min_w_0()
+                                                        })
                                                         .pl(
                                                             IconSize::default().rems() + rems(0.5),
                                                         )
@@ -221,6 +224,7 @@ impl Render for SecurityModal {
                                 h_flex()
                                     .items_start()
                                     .gap_1p5()
+                                    .when(cfg!(target_os = "android"), |this| this.flex_wrap())
                                     .child(
                                         h_flex().h_8().child(
                                         Checkbox::new(
@@ -247,7 +251,13 @@ impl Render for SecurityModal {
                                         )),
                                         ),
                                     )
-                                    .child(input),
+                                    .child(
+                                        div()
+                                            .when(cfg!(target_os = "android"), |this| {
+                                                this.flex_1().min_w_0()
+                                            })
+                                            .child(input),
+                                    ),
                             ),
                             // Zero or several projects: keep the static label.
                             None => this.child(
@@ -273,6 +283,7 @@ impl Render for SecurityModal {
                     .pb_3()
                     .gap_1()
                     .justify_end()
+                    .when(cfg!(target_os = "android"), |this| this.flex_wrap())
                     .child(
                         Button::new("rm", "Stay in Restricted Mode")
                             .key_binding(

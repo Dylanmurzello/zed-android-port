@@ -35,6 +35,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
@@ -45,6 +46,7 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.androidgamesdk.GameActivity
@@ -195,6 +197,14 @@ class MainActivity : GameActivity(), ZdroidWindow {
         }
         enterEdgeToEdge()
         ime.install()
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    NativeBridge.nativeOnBackPressed(PRIMARY_WINDOW_ID)
+                }
+            },
+        )
         getSystemService(InputManager::class.java)
             ?.registerInputDeviceListener(inputDeviceListener, null)
         contentResolver.registerContentObserver(
@@ -251,6 +261,31 @@ class MainActivity : GameActivity(), ZdroidWindow {
                 splashOverlay = null
             }
             .start()
+    }
+
+    /// GameActivity queues `KEYCODE_BACK` into android-activity's native input
+    /// buffer, which discards `InputStatus::Unhandled`, so `OnBackPressedCallback`
+    /// never fires and Rust instead maps it to `"back"` (`pane::GoBack`). Route
+    /// it through the back dispatcher before GameActivity sees it.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount == 0) {
+                        event.startTracking()
+                    }
+                    return true
+                }
+                KeyEvent.ACTION_UP -> {
+                    if (!event.isCanceled) {
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                    return true
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
@@ -743,6 +778,11 @@ class MainActivity : GameActivity(), ZdroidWindow {
     fun nativeLibraryDir(): String = applicationInfo.nativeLibraryDir ?: ""
 
     /// Whether Android lets Zdroid install APKs ("Install unknown apps").
+    @Suppress("unused") // called from Rust via JNI
+    fun moveToBackground() {
+        runOnUiThread { moveTaskToBack(true) }
+    }
+
     @Suppress("unused") // called from Rust via JNI
     fun canInstallUpdates(): Boolean = packageManager.canRequestPackageInstalls()
 

@@ -8,8 +8,8 @@ use gpui::{
     AnyElement, App, Context, IntoElement, Render, Subscription, UpdateGlobal as _, Window, div,
 };
 use settings::{
-    AndroidInputSettingsContent, RegisterSetting, Settings, SettingsContent, SettingsStore,
-    ShowCloseButton,
+    AndroidInputSettingsContent, DisplayDpi, RegisterSetting, Settings, SettingsContent,
+    SettingsStore, ShowCloseButton, TouchHoverDelayMs,
 };
 use ui::{IconButton, IconName, IconSize, Switch, Tooltip, prelude::*};
 use workspace::{HideStatusItem, ItemHandle, StatusItemView};
@@ -17,8 +17,11 @@ use workspace::{HideStatusItem, ItemHandle, StatusItemView};
 #[derive(RegisterSetting)]
 pub struct AndroidInputSettings {
     pub on_screen_keyboard: bool,
+    pub auto_show_on_screen_keyboard: bool,
     pub programming_extras_row: bool,
     pub invert_scroll: bool,
+    pub display_dpi: u32,
+    pub touch_hover_delay_ms: u32,
 }
 
 impl Settings for AndroidInputSettings {
@@ -26,8 +29,16 @@ impl Settings for AndroidInputSettings {
         let android_input = content.android_input.clone().unwrap_or_default();
         AndroidInputSettings {
             on_screen_keyboard: android_input.on_screen_keyboard.unwrap_or(true),
+            auto_show_on_screen_keyboard: android_input
+                .auto_show_on_screen_keyboard
+                .unwrap_or(true),
             programming_extras_row: android_input.programming_extras_row.unwrap_or(false),
             invert_scroll: android_input.invert_scroll.unwrap_or(false),
+            display_dpi: android_input.display_dpi.map(|dpi| dpi.0).unwrap_or(0),
+            touch_hover_delay_ms: android_input
+                .touch_hover_delay_ms
+                .map(|delay| delay.0)
+                .unwrap_or(500),
         }
     }
 }
@@ -40,8 +51,11 @@ pub fn set_default_settings(cx: &mut App) {
         store.update_default_settings(cx, |defaults| {
             defaults.android_input = Some(AndroidInputSettingsContent {
                 on_screen_keyboard: Some(true),
+                auto_show_on_screen_keyboard: Some(true),
                 programming_extras_row: Some(false),
                 invert_scroll: Some(false),
+                display_dpi: Some(DisplayDpi(0)),
+                touch_hover_delay_ms: Some(TouchHoverDelayMs(500)),
             });
             defaults.tabs.get_or_insert_default().show_close_button = Some(ShowCloseButton::Always);
         });
